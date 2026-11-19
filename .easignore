@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Local Expo & Metro caches
+.expo/
+dist/
+web-build/
+
+# Backend (Vercel serverless code, not needed inside Android APK)
+backend/
+
+# Temporary / test files
+*.log
+repomix-output.xml
+test_output.txt
+test_parser.js
+test_parser.ts
+scripts/
