@@ -67,6 +67,17 @@ function useCreateSubscriptionContext() {
 
     const initRevenueCat = async () => {
         if (!isRevenueCatSupported) return;
+
+        // In a standalone Android APK, RevenueCat blocks 'test_' keys and force-closes the app.
+        // A native Android APK requires a Google Play API key (starts with 'goog_').
+        const isNativeAndroid = Platform.OS === 'android';
+        const hasValidNativeKey = REVENUECAT_API_KEY && (REVENUECAT_API_KEY.startsWith('goog_') || REVENUECAT_API_KEY.startsWith('appl_'));
+
+        if (isNativeAndroid && !hasValidNativeKey) {
+            console.log('[RevenueCat] Standalone Android APK detected with test key. Skipping native Purchases.configure to prevent app closure; running in local test mode.');
+            return;
+        }
+
         try {
             const configured = await Purchases.isConfigured();
             if (!configured) {
