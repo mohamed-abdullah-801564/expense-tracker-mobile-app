@@ -7,6 +7,7 @@ import { useExpenses } from '@/hooks/expense-store';
 import { useTheme } from '@/hooks/theme-store';
 import { useExchangeRate } from '@/hooks/use-exchange-rate';
 import { DeductionChoiceModal } from '@/components/DeductionChoiceModal';
+import { formatAmount } from '@/utils/format-currency';
 
 interface SetBudgetSheetProps {
     isVisible: boolean;
@@ -169,7 +170,7 @@ export default function SetBudgetSheet({ isVisible, onClose }: SetBudgetSheetPro
                                     {isIncome ? 'Current Monthly Income' : 'Current Budget'}
                                 </Text>
                                 <Text style={[styles.currentBudgetAmount, { color: colors.text }]}>
-                                    {colors.currencySymbol}{budgetProgress.budget.amount.toFixed(2)}
+                                    {colors.currencySymbol}{formatAmount(budgetProgress.budget.amount)}
                                 </Text>
                                 <Text style={[styles.currentBudgetDays, { color: colors.textSecondary }]}>
                                     {budgetProgress.daysRemaining} days remaining
@@ -187,8 +188,8 @@ export default function SetBudgetSheet({ isVisible, onClose }: SetBudgetSheetPro
                                 </View>
                                 <Text style={[styles.progressText, { color: colors.textSecondary }]}>
                                     {isIncome
-                                        ? `${colors.currencySymbol}${budgetProgress.totalSpent.toFixed(2)} spent of ${colors.currencySymbol}${budgetProgress.budget.amount.toFixed(2)} income`
-                                        : `${colors.currencySymbol}${budgetProgress.totalSpent.toFixed(2)} / ${colors.currencySymbol}${budgetProgress.budget.amount.toFixed(2)} spent`}
+                                        ? `${colors.currencySymbol}${formatAmount(budgetProgress.totalSpent)} spent of ${colors.currencySymbol}${formatAmount(budgetProgress.budget.amount)} income`
+                                        : `${colors.currencySymbol}${formatAmount(budgetProgress.totalSpent)} / ${colors.currencySymbol}${formatAmount(budgetProgress.budget.amount)} spent`}
                                 </Text>
                             </View>
                         )}

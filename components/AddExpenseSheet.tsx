@@ -24,6 +24,7 @@ import { SplitExpense } from '@/types/expense';
 import { currencies } from '@/constants/currencies';
 import { checkDailyScanLimit, incrementDailyScanCount, scanReceiptWithGemini } from '@/utils/ocr-scanner';
 import { CATEGORIES, CATEGORY_COLORS } from '@/constants/categories';
+import { formatAmount } from '@/utils/format-currency';
 
 interface AddExpenseSheetProps {
     visible: boolean;
@@ -486,7 +487,7 @@ export function AddExpenseSheet({ visible, onClose }: AddExpenseSheetProps) {
                         addSplitExpenses(splits);
                         Alert.alert(
                             'Split Expense Added',
-                            `Expense split among ${splitData.splitCount} people. ${splitData.splitCount - 1} friend(s) owe ${colors.currencySymbol}${splitData.amountPerPerson.toFixed(2)} each.`,
+                            `Expense split among ${splitData.splitCount} people. ${splitData.splitCount - 1} friend(s) owe ${colors.currencySymbol}${formatAmount(splitData.amountPerPerson)} each.`,
                             [{ text: 'OK' }]
                         );
                     } catch (e) {

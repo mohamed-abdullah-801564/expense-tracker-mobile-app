@@ -56,7 +56,6 @@ export default function ExpensesScreen() {
             tickerId="home_total_expenses"
             value={convertedTotal}
             prefix={colors.currencySymbol}
-            decimalPlaces={2}
             style={styles.totalAmount}
           />
         </View>

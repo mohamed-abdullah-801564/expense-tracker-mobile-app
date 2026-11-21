@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -33,6 +33,15 @@ export function FloatingAIAssistant() {
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [input, setInput] = useState('');
     const [isLoading, setIsLoading] = useState(false);
+    const scrollViewRef = useRef<any>(null);
+
+    useEffect(() => {
+        if (visible) {
+            setTimeout(() => {
+                scrollViewRef.current?.scrollToEnd({ animated: true });
+            }, 100);
+        }
+    }, [messages, isLoading, visible]);
 
     useEffect(() => {
         setMessages((prev) => {
@@ -88,29 +97,29 @@ export function FloatingAIAssistant() {
                 transparent={true}
                 onRequestClose={() => setVisible()}
             >
-                <View style={styles.modalOverlay}>
+                <KeyboardAvoidingView
+                    style={styles.modalOverlay}
+                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                >
                     <View style={[styles.modalContent, { backgroundColor: colors.surface }]}>
-                        <SafeAreaView style={{ flex: 1 }}>
+                        <SafeAreaView style={{ flex: 1 }} edges={['bottom']}>
                             <View style={styles.modalHeader}>
-                            <View style={styles.modalTitleRow}>
-                                <Bot size={20} color={colors.primary} />
-                                <Text style={[styles.modalTitle, { color: colors.text }]}>
-                                    AI Financial Assistant
-                                </Text>
+                                <View style={styles.modalTitleRow}>
+                                    <Bot size={20} color={colors.primary} />
+                                    <Text style={[styles.modalTitle, { color: colors.text }]}>
+                                        AI Financial Assistant
+                                    </Text>
+                                </View>
+                                <TouchableOpacity onPress={() => setVisible()} style={styles.closeButton}>
+                                    <Text style={[styles.closeButtonText, { color: colors.textSecondary }]}>Close</Text>
+                                </TouchableOpacity>
                             </View>
-                            <TouchableOpacity onPress={() => setVisible()} style={styles.closeButton}>
-                                <Text style={[styles.closeButtonText, { color: colors.textSecondary }]}>Close</Text>
-                            </TouchableOpacity>
-                        </View>
 
-                        <KeyboardAvoidingView
-                            style={styles.modalBody}
-                            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-                            keyboardVerticalOffset={Platform.OS === 'ios' ? 100 : 20}
-                        >
                             <ScrollView
+                                ref={scrollViewRef}
                                 style={styles.messagesContainer}
                                 contentContainerStyle={styles.messagesContent}
+                                keyboardShouldPersistTaps="handled"
                             >
                                 {messages.map((message, index) => (
                                     <View
@@ -176,10 +185,9 @@ export function FloatingAIAssistant() {
                                     />
                                 </TouchableOpacity>
                             </View>
-                        </KeyboardAvoidingView>
                         </SafeAreaView>
                     </View>
-                </View>
+                </KeyboardAvoidingView>
             </Modal>
         </>
     );
@@ -196,9 +204,9 @@ const styles = StyleSheet.create({
         borderTopRightRadius: 20,
         paddingTop: 16,
         paddingHorizontal: 16,
-        paddingBottom: 8,
-        height: '90%',
-        marginBottom: Platform.OS === 'ios' ? 20 : 10,
+        paddingBottom: Platform.OS === 'ios' ? 12 : 8,
+        height: '88%',
+        maxHeight: '92%',
     },
     modalHeader: {
         flexDirection: 'row',
@@ -260,7 +268,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'flex-end',
         paddingTop: 8,
-        paddingBottom: 20,
+        paddingBottom: Platform.OS === 'ios' ? 16 : 8,
         borderTopWidth: 1,
         gap: 8,
     },

@@ -10,6 +10,7 @@ import {
 import { Calculator, Minus, X } from 'lucide-react-native';
 import { useTheme } from '@/hooks/theme-store';
 import { useExpenses } from '@/hooks/expense-store';
+import { formatAmount } from '@/utils/format-currency';
 
 interface DeductionChoiceModalProps {
     isVisible: boolean;
@@ -61,10 +62,10 @@ export function DeductionChoiceModal({
 
                     <View style={[styles.calculationInfo, { backgroundColor: colors.background }]}>
                         <Text style={[styles.calculationText, { color: colors.text }]}>
-                            {isIncome ? 'New Income: ' : 'New Budget: '}{colors.currencySymbol}{budgetAmount.toFixed(2)}
+                            {isIncome ? 'New Income: ' : 'New Budget: '}{colors.currencySymbol}{formatAmount(budgetAmount)}
                         </Text>
                         <Text style={[styles.calculationText, { color: colors.text }]}>
-                            Existing Expenses: {colors.currencySymbol}{totalExpenses.toFixed(2)}
+                            Existing Expenses: {colors.currencySymbol}{formatAmount(totalExpenses)}
                         </Text>
                     </View>
 
@@ -79,7 +80,7 @@ export function DeductionChoiceModal({
                                     Deduct Expenses
                                 </Text>
                                 <Text style={styles.buttonSubtext}>
-                                    {isIncome ? 'Net Savings: ' : 'Remaining: '}{colors.currencySymbol}{remainingAfterDeduction.toFixed(2)}
+                                    {isIncome ? 'Net Savings: ' : 'Remaining: '}{colors.currencySymbol}{formatAmount(remainingAfterDeduction)}
                                 </Text>
                             </View>
                         </TouchableOpacity>
@@ -94,7 +95,7 @@ export function DeductionChoiceModal({
                                     Keep Full Amount
                                 </Text>
                                 <Text style={styles.buttonSubtext}>
-                                    {isIncome ? 'Full Income: ' : 'Balance: '}{colors.currencySymbol}{budgetAmount.toFixed(2)}
+                                    {isIncome ? 'Full Income: ' : 'Balance: '}{colors.currencySymbol}{formatAmount(budgetAmount)}
                                 </Text>
                             </View>
                         </TouchableOpacity>

@@ -8,6 +8,7 @@ import { useSplitExpenses } from '@/hooks/split-expense-store';
 import { useTheme } from '@/hooks/theme-store';
 import { currencies } from '@/constants/currencies';
 import { getFallbackRate } from '@/utils/expense-parser';
+import { formatAmount } from '@/utils/format-currency';
 
 interface ExpenseCardProps {
     expense: Expense;
@@ -115,12 +116,12 @@ export function ExpenseCard({ expense }: ExpenseCardProps) {
     // Calculate final display conversion values using locked snapshot OR active dynamic rate
     let displayHomeSymbol = expense.historicalHomeSymbol;
     let displayConvertedAmount = expense.historicalConvertedAmount !== undefined 
-        ? expense.historicalConvertedAmount.toFixed(2) 
+        ? formatAmount(expense.historicalConvertedAmount) 
         : undefined;
 
     if (expense.isRemittance && (displayHomeSymbol === undefined || displayConvertedAmount === undefined)) {
         displayHomeSymbol = getSymbolFromCode(targetRemittanceCode);
-        displayConvertedAmount = (expense.amount * exchangeRate).toFixed(2);
+        displayConvertedAmount = formatAmount(expense.amount * exchangeRate);
     }
 
     return (
@@ -143,7 +144,7 @@ export function ExpenseCard({ expense }: ExpenseCardProps) {
                         {!!expense.shared_amount && (
                             <View style={styles.sharedInfo}>
                                 <LucideIcons.Users size={12} color="#10B981" />
-                                <Text style={styles.sharedText}>{expense.shared_amount.toFixed(2)} shared</Text>
+                                <Text style={styles.sharedText}>{formatAmount(expense.shared_amount)} shared</Text>
                                 <LucideIcons.ArrowRight size={12} color="#F59E0B" />
                                 <Text style={styles.paymentText}>Paid to {expense.paid_to}</Text>
                             </View>
@@ -180,7 +181,7 @@ export function ExpenseCard({ expense }: ExpenseCardProps) {
             </View>
 
             <View style={styles.amountContainer}>
-                <Text style={styles.amount}>{colors.currencySymbol}{expense.amount.toFixed(2)}</Text>
+                <Text style={styles.amount}>{colors.currencySymbol}{formatAmount(expense.amount)}</Text>
             </View>
         </TouchableOpacity>
     );

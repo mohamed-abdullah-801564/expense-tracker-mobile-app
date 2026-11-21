@@ -132,7 +132,6 @@ export default function BudgetCard({ onSetBudget }: BudgetCardProps) {
                     tickerId="budget_remaining"
                     value={Math.abs(convertedRemaining)}
                     prefix={`${isDeficit ? '-' : ''}${colors.currencySymbol}`}
-                    decimalPlaces={2}
                     style={[styles.remainingAmount, { color: isDeficit ? colors.error : colors.text }]}
                 />
 
@@ -143,7 +142,6 @@ export default function BudgetCard({ onSetBudget }: BudgetCardProps) {
                             tickerId="budget_total"
                             value={convertedTotalAmount}
                             prefix={colors.currencySymbol}
-                            decimalPlaces={2}
                             style={styles.totalText}
                         />
                         <Text style={styles.totalText}> {isIncome ? 'income' : 'total'}</Text>

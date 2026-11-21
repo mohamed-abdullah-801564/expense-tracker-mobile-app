@@ -4,6 +4,7 @@ import { CategoryStats } from '@/types/expense';
 import { CATEGORY_COLORS, CATEGORY_ICONS } from '@/constants/categories';
 import * as LucideIcons from 'lucide-react-native';
 import { useTheme } from '@/hooks/theme-store';
+import { formatAmount } from '@/utils/format-currency';
 
 interface StatsCardProps {
     stat: CategoryStats;
@@ -27,7 +28,7 @@ export function StatsCard({ stat }: StatsCardProps) {
             </View>
 
             <View style={styles.footer}>
-                <Text style={styles.amount}>{colors.currencySymbol}{stat.total.toFixed(2)}</Text>
+                <Text style={styles.amount}>{colors.currencySymbol}{formatAmount(stat.total)}</Text>
                 <Text style={[styles.percentage, { color: CATEGORY_COLORS[stat.category] }]}>
                     {stat.percentage.toFixed(1)}%
                 </Text>

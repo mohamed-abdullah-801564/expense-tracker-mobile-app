@@ -25,6 +25,7 @@ import SearchBar from '@/components/SearchBar';
 import { BudgetHistory } from '@/components/BudgetHistory';
 import { currencies } from '@/constants/currencies';
 import { getFallbackRate } from '@/utils/expense-parser';
+import { formatAmount } from '@/utils/format-currency';
 
 function groupExpensesByGroupId(expenses: FilteredExpenseResult[]): FilteredExpenseResult[] {
     const grouped: Record<string, FilteredExpenseResult & { maxAmountCategory?: { category: any; amount: number } }> = {};
@@ -148,7 +149,7 @@ export default function HistoryScreen() {
     const renderExpenseItem = useCallback(({ item }: { item: FilteredExpenseResult & { isDeleted?: boolean } }) => {
         let displayHomeSymbol = item.historicalHomeSymbol;
         let displayConvertedAmount = item.historicalConvertedAmount !== undefined 
-            ? item.historicalConvertedAmount.toFixed(2) 
+            ? formatAmount(item.historicalConvertedAmount) 
             : undefined;
 
         if (item.isRemittance && (displayHomeSymbol === undefined || displayConvertedAmount === undefined)) {
@@ -156,7 +157,7 @@ export default function HistoryScreen() {
             const matched = currencies.find(c => c.currencyCode === targetRemittanceCode);
             displayHomeSymbol = matched ? matched.currencySymbol : targetRemittanceCode;
             const rate = getFallbackRate(currencyCode, targetRemittanceCode);
-            displayConvertedAmount = (item.amount * rate).toFixed(2);
+            displayConvertedAmount = formatAmount(item.amount * rate);
         }
 
         const hasMultipleItems = !!(item.items && item.items.length > 1);
@@ -198,7 +199,7 @@ export default function HistoryScreen() {
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                         <View style={styles.amountContainer}>
                             <Text style={[styles.expenseAmount, item.isDeleted && styles.deletedText]}>
-                                {colors.currencySymbol}{item.amount.toFixed(2)}
+                                {colors.currencySymbol}{formatAmount(item.amount)}
                             </Text>
                         </View>
                         {hasMultipleItems && (
@@ -258,7 +259,7 @@ export default function HistoryScreen() {
                                     {subItem.qty}
                                 </Text>
                                 <Text style={[styles.subTableRowText, { flex: 1, textAlign: 'right', color: colors.text }]}>
-                                    {colors.currencySymbol}{subItem.total.toFixed(2)}
+                                    {colors.currencySymbol}{formatAmount(subItem.total)}
                                 </Text>
                             </View>
                         ))}

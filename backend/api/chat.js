@@ -116,13 +116,13 @@ export default async function handler(req, res) {
 
     // List of models to try in order of preference (modern Google AI Studio models with free tier)
     const envModel = process.env.GEMINI_MODEL;
-    // Discard any deprecated 1.5 models that return 404 in v1beta
-    const validEnvModel = (envModel && !envModel.includes('1.5')) ? envModel : null;
+    // Discard any deprecated 1.5 or 2.0-flash-lite models that return 404 in v1beta
+    const validEnvModel = (envModel && !envModel.includes('1.5') && !envModel.includes('2.0-flash-lite')) ? envModel : null;
     const fallbackModels = [
       validEnvModel,
-      'gemini-2.5-flash',
-      'gemini-2.0-flash',
-      'gemini-2.0-flash-lite'
+      'gemini-3.5-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-2.5-flash'
     ].filter(Boolean).filter((m, i, self) => self.indexOf(m) === i);
 
     let result = null;

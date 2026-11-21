@@ -10,6 +10,7 @@ import { History, Plus, RefreshCw, Calendar } from 'lucide-react-native';
 import { BudgetTransaction } from '@/types/expense';
 import { useTheme } from '@/hooks/theme-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { formatAmount } from '@/utils/format-currency';
 
 interface BudgetHistoryProps {
     transactions: BudgetTransaction[];
@@ -50,10 +51,10 @@ export function BudgetHistory({ transactions, onClose }: BudgetHistoryProps) {
                             {item.type === 'add' ? 'Added to Budget' : 'Replaced Budget'}
                         </Text>
                         <Text style={styles.transactionAmount}>
-                            {colors.currencySymbol}{item.amount.toFixed(2)}
+                            {colors.currencySymbol}{formatAmount(item.amount)}
                             {item.previousAmount && item.type === 'add' && (
                                 <Text style={styles.previousAmount}>
-                                    {' '}(was {colors.currencySymbol}{item.previousAmount.toFixed(2)})
+                                    {' '}(was {colors.currencySymbol}{formatAmount(item.previousAmount)})
                                 </Text>
                             )}
                         </Text>

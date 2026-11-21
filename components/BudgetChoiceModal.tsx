@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { Plus, RefreshCw, X } from 'lucide-react-native';
 import { useTheme } from '@/hooks/theme-store';
+import { formatAmount } from '@/utils/format-currency';
 
 interface BudgetChoiceModalProps {
     isVisible: boolean;
@@ -57,10 +58,10 @@ export function BudgetChoiceModal({
                         {currentBudget && (
                             <View style={[styles.budgetInfo, { backgroundColor: colors.background }]}>
                                 <Text style={[styles.budgetInfoText, { color: colors.text }]}>
-                                    Current Budget: {colors.currencySymbol}{currentBudget.toFixed(2)}
+                                    Current Budget: {colors.currencySymbol}{formatAmount(currentBudget)}
                                 </Text>
                                 <Text style={[styles.budgetInfoText, { color: colors.text }]}>
-                                    New Amount: {colors.currencySymbol}{newAmount.toFixed(2)}
+                                    New Amount: {colors.currencySymbol}{formatAmount(newAmount)}
                                 </Text>
                             </View>
                         )}
@@ -76,7 +77,7 @@ export function BudgetChoiceModal({
                                 </Text>
                                 {currentBudget && (
                                     <Text style={styles.buttonSubtext}>
-                                        Total: {colors.currencySymbol}{(currentBudget + newAmount).toFixed(2)}
+                                        Total: {colors.currencySymbol}{formatAmount(currentBudget + newAmount)}
                                     </Text>
                                 )}
                             </TouchableOpacity>
@@ -90,7 +91,7 @@ export function BudgetChoiceModal({
                                     Replace Total
                                 </Text>
                                 <Text style={styles.buttonSubtext}>
-                                    New Total: {colors.currencySymbol}{newAmount.toFixed(2)}
+                                    New Total: {colors.currencySymbol}{formatAmount(newAmount)}
                                 </Text>
                             </TouchableOpacity>
                         </View>

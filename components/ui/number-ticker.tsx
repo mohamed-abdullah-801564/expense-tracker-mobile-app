@@ -9,7 +9,7 @@ export interface NumberTickerProps {
     tickerId?: string; // Unique key to remember value across tab switches
     initialValue?: number;
     duration?: number; // duration in ms, default 1800ms (smooth, relaxed ticker speed)
-    decimalPlaces?: number;
+    decimalPlaces?: number; // If omitted, automatically shows 0 decimals for whole numbers, 2 for fractions
     prefix?: string;
     suffix?: string;
     style?: StyleProp<TextStyle>;
@@ -21,7 +21,7 @@ export function NumberTicker({
     tickerId,
     initialValue,
     duration = 1800,
-    decimalPlaces = 2,
+    decimalPlaces,
     prefix = '',
     suffix = '',
     style,
@@ -81,12 +81,15 @@ export function NumberTicker({
         };
     }, [value, duration, tickerId]);
 
+    const isTargetWhole = value % 1 === 0;
+    const effectiveDecimals = decimalPlaces !== undefined ? decimalPlaces : (isTargetWhole ? 0 : 2);
+
     const formatted = formatThousands
         ? displayValue.toLocaleString(undefined, {
-              minimumFractionDigits: decimalPlaces,
-              maximumFractionDigits: decimalPlaces,
+              minimumFractionDigits: effectiveDecimals,
+              maximumFractionDigits: effectiveDecimals,
           })
-        : displayValue.toFixed(decimalPlaces);
+        : displayValue.toFixed(effectiveDecimals);
 
     return (
         <Text style={[styles.text, style]}>
