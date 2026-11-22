@@ -217,7 +217,7 @@ class UpiNotificationListener : NotificationListenerService() {
     }
 
     private fun guessCategory(merchant: String, fullText: String): String {
-        val lower = (merchant + " " + fullText).toLowerCase()
+        val lower = (merchant + " " + fullText).lowercase()
         return when {
             lower.contains("swiggy") || lower.contains("zomato") || lower.contains("chai") ||
             lower.contains("tea") || lower.contains("food") || lower.contains("cafe") ||
@@ -275,7 +275,6 @@ class UpiNotificationListener : NotificationListenerService() {
             .setCategory(NotificationCompat.CATEGORY_EVENT)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .build()
 
         val notificationId = NOTIFICATION_ID_BASE + (System.currentTimeMillis() % 1000).toInt()
