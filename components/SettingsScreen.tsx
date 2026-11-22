@@ -48,6 +48,7 @@ import { ExpenseCategory } from '@/types/expense';
 import HowItWorksScreen from '@/components/HowItWorksScreen';
 import CurrencyPicker from './CurrencyPicker';
 import { parseBankStatementCsv, ParsedBankTransaction } from '@/utils/bank-statement-parser';
+import { triggerUpiReview } from '@/components/UpiPaymentReviewModal';
 import CsvImportModal from '@/components/CsvImportModal';
 
 const categories: ExpenseCategory[] = ['Food', 'Transport', 'Utilities', 'Entertainment', 'Shopping', 'Health', 'Other'];
@@ -556,7 +557,7 @@ export default function SettingsScreen() {
                                 </View>
                                 <View style={styles.goldStatusPill}>
                                     <Text style={styles.goldStatusPillText}>
-                                        {plan === 'yearly' ? '👑 ANNUAL VIP' : plan === 'monthly' ? '👑 MONTHLY VIP' : '👑 ACTIVE'}
+                                        {plan === 'yearly' ? 'ANNUAL PRO' : plan === 'monthly' ? 'MONTHLY PRO' : 'ACTIVE'}
                                     </Text>
                                 </View>
                             </View>
@@ -570,13 +571,16 @@ export default function SettingsScreen() {
                             {/* Feature Chips */}
                             <View style={styles.chipRow}>
                                 <View style={styles.chip}>
-                                    <Text style={styles.chipText}>⚡ Auto-UPI</Text>
+                                    <Text style={styles.chipText}>Auto-UPI</Text>
                                 </View>
                                 <View style={styles.chip}>
-                                    <Text style={styles.chipText}>📸 Gemini OCR</Text>
+                                    <Text style={styles.chipText}>Gemini OCR</Text>
                                 </View>
                                 <View style={styles.chip}>
-                                    <Text style={styles.chipText}>☁️ Drive Sync</Text>
+                                    <Text style={styles.chipText}>Drive Sync</Text>
+                                </View>
+                                <View style={styles.chip}>
+                                    <Text style={styles.chipText}>Bank CSVs</Text>
                                 </View>
                             </View>
 
@@ -610,9 +614,10 @@ export default function SettingsScreen() {
                             </Text>
 
                             <View style={styles.chipRow}>
-                                <View style={styles.chip}><Text style={styles.chipText}>⚡ Auto-UPI</Text></View>
-                                <View style={styles.chip}><Text style={styles.chipText}>📸 Gemini OCR</Text></View>
-                                <View style={styles.chip}><Text style={styles.chipText}>☁️ Drive Sync</Text></View>
+                                <View style={styles.chip}><Text style={styles.chipText}>Auto-UPI</Text></View>
+                                <View style={styles.chip}><Text style={styles.chipText}>Gemini OCR</Text></View>
+                                <View style={styles.chip}><Text style={styles.chipText}>Drive Sync</Text></View>
+                                <View style={styles.chip}><Text style={styles.chipText}>Bank CSVs</Text></View>
                             </View>
 
                             <View style={styles.luxuryActionBar}>
@@ -642,10 +647,10 @@ export default function SettingsScreen() {
                             </Text>
 
                             <View style={styles.chipRow}>
-                                <View style={styles.chip}><Text style={styles.chipText}>⚡ Auto-UPI</Text></View>
-                                <View style={styles.chip}><Text style={styles.chipText}>📸 Gemini OCR</Text></View>
-                                <View style={styles.chip}><Text style={styles.chipText}>📄 Bank CSVs</Text></View>
-                                <View style={styles.chip}><Text style={styles.chipText}>☁️ Cloud Sync</Text></View>
+                                <View style={styles.chip}><Text style={styles.chipText}>Auto-UPI</Text></View>
+                                <View style={styles.chip}><Text style={styles.chipText}>Gemini OCR</Text></View>
+                                <View style={styles.chip}><Text style={styles.chipText}>Bank CSVs</Text></View>
+                                <View style={styles.chip}><Text style={styles.chipText}>Drive Sync</Text></View>
                             </View>
 
                             <View style={styles.luxuryCtaRow}>
@@ -868,32 +873,26 @@ export default function SettingsScreen() {
                             onPress={() => {
                                 Alert.alert(
                                     'Test Auto-Tracking',
-                                    'Simulate a payment notification:',
+                                    'Simulate a payment notification to test the review popup:',
                                     [
                                         {
                                             text: 'GPay ₹450 (Swiggy)',
-                                            onPress: async () => {
-                                                const res = await processNotification(
-                                                    'Paid to Swiggy',
-                                                    '₹450.00 paid to Swiggy with Bank Account **1234',
-                                                    'com.google.android.apps.nbu.paisa.user'
-                                                );
-                                                if (res.success) {
-                                                    Alert.alert('Auto-Tracked!', 'Successfully recorded ₹450 to Swiggy under Food category.');
-                                                }
+                                            onPress: () => {
+                                                triggerUpiReview({
+                                                    amount: 450,
+                                                    merchant: 'Swiggy',
+                                                    category: 'Food',
+                                                });
                                             }
                                         },
                                         {
                                             text: 'PhonePe ₹120 (Chai)',
-                                            onPress: async () => {
-                                                const res = await processNotification(
-                                                    'Payment of ₹120 successful',
-                                                    'Paid to Chai Point using HDFC Bank **5678',
-                                                    'com.phonepe.app'
-                                                );
-                                                if (res.success) {
-                                                    Alert.alert('Auto-Tracked!', 'Successfully recorded ₹120 to Chai Point under Food category.');
-                                                }
+                                            onPress: () => {
+                                                triggerUpiReview({
+                                                    amount: 120,
+                                                    merchant: 'Chai Point',
+                                                    category: 'Food',
+                                                });
                                             }
                                         },
                                         { text: 'Cancel', style: 'cancel' }

@@ -19,6 +19,7 @@ import { useRef, useEffect, useState } from 'react';
 import { FloatingAIAssistant } from '@/components/FloatingAIAssistant';
 import FeedbackModal from '@/components/FeedbackModal';
 import PaywallModal from '@/components/PaywallModal';
+import { UpiPaymentReviewModal } from '@/components/UpiPaymentReviewModal';
 import { useExpenses } from '@/hooks/expense-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import HowItWorksScreen from '@/components/HowItWorksScreen';
@@ -38,6 +39,7 @@ function GlobalModals() {
         onClose={closePaywall}
         reason={paywallReason}
       />
+      <UpiPaymentReviewModal />
     </>
   );
 }
