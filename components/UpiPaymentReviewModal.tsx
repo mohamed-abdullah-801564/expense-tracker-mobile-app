@@ -74,23 +74,51 @@ export function UpiPaymentReviewModal() {
     }, []);
 
     const parseAndOpenFromUrl = (url: string) => {
-        if (!url || !url.includes('upi-detected')) return;
+        if (!url) return;
 
-        try {
-            const parsed = Linking.parse(url);
-            const query = parsed.queryParams || {};
+        // 1. Quick Save directly from Notification Action button (e.g. [Food], [Shopping], [Cab])
+        if (url.includes('upi-quick-save')) {
+            try {
+                const parsed = Linking.parse(url);
+                const query = parsed.queryParams || {};
+                const rawAmount = parseFloat((query.amount as string) || '0');
+                const rawMerchant = decodeURIComponent((query.merchant as string) || 'UPI Payment');
+                const rawCategory = ((query.category as string) || 'Other') as ExpenseCategory;
 
-            const rawAmount = (query.amount as string) || '';
-            const rawMerchant = (query.merchant as string) || 'UPI Payment';
-            const rawCategory = (query.category as string) || 'Food';
+                if (rawAmount > 0) {
+                    const today = new Date().toISOString().split('T')[0];
+                    addExpense({
+                        amount: rawAmount,
+                        description: rawMerchant,
+                        category: rawCategory,
+                        date: today,
+                        source: 'auto_upi',
+                    });
+                }
+            } catch (err) {
+                console.error('Error handling upi-quick-save:', err);
+            }
+            return;
+        }
 
-            setAmount(rawAmount);
-            setMerchant(decodeURIComponent(rawMerchant));
-            const validCategory = (CATEGORIES.includes(rawCategory as any) ? rawCategory : 'Food') as ExpenseCategory;
-            setSelectedCategory(validCategory);
-            setVisible(true);
-        } catch (e) {
-            console.error('Error parsing UPI deep link:', e);
+        // 2. Open Review Modal when user taps [Edit] or notification body
+        if (url.includes('upi-detected')) {
+            try {
+                const parsed = Linking.parse(url);
+                const query = parsed.queryParams || {};
+
+                const rawAmount = (query.amount as string) || '';
+                const rawMerchant = (query.merchant as string) || 'UPI Payment';
+                const rawCategory = (query.category as string) || 'Food';
+
+                setAmount(rawAmount);
+                setMerchant(decodeURIComponent(rawMerchant));
+                const validCategory = (CATEGORIES.includes(rawCategory as any) ? rawCategory : 'Food') as ExpenseCategory;
+                setSelectedCategory(validCategory);
+                setVisible(true);
+            } catch (e) {
+                console.error('Error parsing UPI deep link:', e);
+            }
         }
     };
 

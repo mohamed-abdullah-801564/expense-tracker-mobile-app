@@ -868,43 +868,73 @@ export default function SettingsScreen() {
                     </View>
 
                     {isAutoTrackingEnabled && (
-                        <TouchableOpacity
-                            style={[styles.testTrackingButton, { borderColor: colors.border }]}
-                            onPress={() => {
-                                Alert.alert(
-                                    'Test Auto-Tracking',
-                                    'Simulate a payment notification to test the review popup:',
-                                    [
-                                        {
-                                            text: 'GPay ₹450 (Swiggy)',
-                                            onPress: () => {
-                                                triggerUpiReview({
-                                                    amount: 450,
-                                                    merchant: 'Swiggy',
-                                                    category: 'Food',
-                                                });
-                                            }
-                                        },
-                                        {
-                                            text: 'PhonePe ₹120 (Chai)',
-                                            onPress: () => {
-                                                triggerUpiReview({
-                                                    amount: 120,
-                                                    merchant: 'Chai Point',
-                                                    category: 'Food',
-                                                });
-                                            }
-                                        },
-                                        { text: 'Cancel', style: 'cancel' }
-                                    ]
-                                );
-                            }}
-                        >
-                            <Zap size={16} color={colors.primary} />
-                            <Text style={[styles.testTrackingText, { color: colors.primary }]}>
-                                Test Notification Auto-Capture
-                            </Text>
-                        </TouchableOpacity>
+                        <View style={{ gap: 8, marginTop: 4 }}>
+                            {Platform.OS === 'android' && (
+                                <TouchableOpacity
+                                    style={[styles.testTrackingButton, { borderColor: '#F59E0B', backgroundColor: '#FEF3C720' }]}
+                                    onPress={async () => {
+                                        try {
+                                            await Linking.sendIntent('android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS');
+                                        } catch {
+                                            await Linking.openSettings();
+                                        }
+                                    }}
+                                >
+                                    <Sliders size={16} color="#D97706" />
+                                    <Text style={[styles.testTrackingText, { color: '#D97706', fontWeight: '700' }]}>
+                                        Open Android "Notification Access" Settings
+                                    </Text>
+                                </TouchableOpacity>
+                            )}
+
+                            <TouchableOpacity
+                                style={[styles.testTrackingButton, { borderColor: colors.border }]}
+                                onPress={() => {
+                                    Alert.alert(
+                                        'Test Auto-Tracking',
+                                        'Simulate a payment notification to test the review popup:',
+                                        [
+                                            {
+                                                text: 'GPay ₹450 (Swiggy)',
+                                                onPress: () => {
+                                                    triggerUpiReview({
+                                                        amount: 450,
+                                                        merchant: 'Swiggy',
+                                                        category: 'Food',
+                                                    });
+                                                }
+                                            },
+                                            {
+                                                text: 'PhonePe ₹120 (Chai)',
+                                                onPress: () => {
+                                                    triggerUpiReview({
+                                                        amount: 120,
+                                                        merchant: 'Chai Point',
+                                                        category: 'Food',
+                                                    });
+                                                }
+                                            },
+                                            {
+                                                text: 'PhonePe ₹500 (Friend)',
+                                                onPress: () => {
+                                                    triggerUpiReview({
+                                                        amount: 500,
+                                                        merchant: 'Ramesh',
+                                                        category: 'Other',
+                                                    });
+                                                }
+                                            },
+                                            { text: 'Cancel', style: 'cancel' }
+                                        ]
+                                    );
+                                }}
+                            >
+                                <Zap size={16} color={colors.primary} />
+                                <Text style={[styles.testTrackingText, { color: colors.primary }]}>
+                                    Test Review Popup & Edit Name
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
                     )}
                 </View>
 

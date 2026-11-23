@@ -16,6 +16,13 @@ export const KNOWN_PAYMENT_PACKAGES: Record<string, string> = {
     'net.one97.paytm': 'Paytm',
     'com.dreamplug.androidapp': 'CRED',
     'in.org.npci.upiapp': 'BHIM',
+    'com.google.android.apps.messaging': 'Google Messages',
+    'com.samsung.android.messaging': 'Samsung Messages',
+    'com.android.mms': 'SMS Messages',
+    'com.xiaomi.mms': 'Mi Messages',
+    'com.coloros.mms': 'OnePlus / Oppo Messages',
+    'com.vivo.mms': 'Vivo Messages',
+    'com.truecaller': 'Truecaller SMS',
     'com.msf.kbank.mobile': 'Kotak 811',
     'com.csam.icici.bank.imobile': 'ICICI iMobile',
     'com.snapwork.hdfc': 'HDFC Bank',
@@ -75,13 +82,13 @@ export function parseUpiNotification(
     }
 
     // 2. Identify if it contains debit / payment keywords
-    const isDebit = /\b(paid|debited|spent|transferred to|sent to|payment to|payment of|purchase of|txn of)\b/i.test(lowerText);
+    const isDebit = /\b(paid|debited|spent|sent|transferred|transfer|payment|purchase|txn|withdrawn|dr)\b/i.test(lowerText);
     if (!isDebit) {
         return null;
     }
 
     // 3. Extract Amount
-    // Matches: ₹150, Rs. 150.00, INR 1,500, Rs 500, 450.00 paid
+    // Matches: ₹150, Rs. 150.00, INR 1,500, Rs 500, 450.00 paid, debited by Rs 500
     let amount: number | null = null;
     const amountRegex = /(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)/i;
     const match = fullText.match(amountRegex);
@@ -89,11 +96,18 @@ export function parseUpiNotification(
     if (match && match[1]) {
         amount = parseFloat(match[1].replace(/,/g, ''));
     } else {
-        // Fallback: look for amount followed by debited/paid (e.g., "500.00 debited from ...")
-        const fallbackAmountRegex = /([\d,]+(?:\.\d{1,2})?)\s*(?:debited|paid|spent)/i;
+        // Fallback 1: look for amount followed by debited/paid/sent
+        const fallbackAmountRegex = /([\d,]+(?:\.\d{1,2})?)\s*(?:debited|paid|spent|sent|transferred)/i;
         const fbMatch = fullText.match(fallbackAmountRegex);
         if (fbMatch && fbMatch[1]) {
             amount = parseFloat(fbMatch[1].replace(/,/g, ''));
+        } else {
+            // Fallback 2: "debited by/for/of 500.00"
+            const fb2 = /(?:debited|paid|sent)\s+(?:by|for|of)?\s*([0-9,]+(?:\.\d{1,2})?)/i;
+            const fb2Match = fullText.match(fb2);
+            if (fb2Match && fb2Match[1]) {
+                amount = parseFloat(fb2Match[1].replace(/,/g, ''));
+            }
         }
     }
 
@@ -104,11 +118,12 @@ export function parseUpiNotification(
     // 4. Extract Merchant / Recipient name
     let merchant = 'Payment';
 
-    // Patterns like "Paid to Starbucks", "Payment to Swiggy", "sent to Ram", "at Starbucks"
+    // Patterns like "Paid to Swiggy", "Sent ₹500 to Ramesh", "Payment of ₹150 to Swiggy", "transfer to Suresh"
     const merchantPatterns = [
-        /(?:paid to|payment to|sent to|transferred to)\s+([A-Za-z0-9\s&.'-]+?)(?:\s+(?:using|with|via|from|on|ref|upi|for|\*\*|\.|$))/i,
-        /(?:debited.*towards|spent.*at|purchase at)\s+([A-Za-z0-9\s&.'-]+?)(?:\s+(?:on|via|ref|\*\*|\.|$))/i,
-        /paid\s+(?:₹|rs\.?|inr)?[\d,.]+\s+to\s+([A-Za-z0-9\s&.'-]+?)(?:\s+(?:using|with|via|from|on|ref|\*\*|\.|$))/i,
+        /(?:paid to|payment to|sent to|transferred to|transfer to|to vpa)\s+([A-Za-z0-9\s&.'@-]+?)(?:\s+(?:using|with|via|from|on|ref|upi|for|\*\*|\.|$))/i,
+        /(?:paid|sent|transferred|transfer|payment of|transfer of)\s+(?:₹|rs\.?|inr)?\s*[\d,.]+\s+to\s+([A-Za-z0-9\s&.'@-]+?)(?:\s+(?:using|with|via|from|on|ref|upi|for|was|\*\*|\.|$))/i,
+        /Info:\s*UPI\/([A-Za-z0-9\s&.'@-]+?)\//i,
+        /(?:debited.*towards|spent.*at|purchase at|spent at|\bat)\s+([A-Za-z0-9\s&.'@-]+?)(?:\s+(?:on|via|ref|\*\*|\.|$))/i,
     ];
 
     for (const pattern of merchantPatterns) {
@@ -116,7 +131,7 @@ export function parseUpiNotification(
         if (mMatch && mMatch[1]) {
             const candidate = mMatch[1].trim();
             // Sanity check candidate length and keywords
-            if (candidate.length > 1 && candidate.length < 50 && !/\b(bank|account|upi|card|ref|successful)\b/i.test(candidate)) {
+            if (candidate.length > 1 && candidate.length < 50 && !/\b(bank|account|upi|card|ref|successful|using|with|via)\b/i.test(candidate)) {
                 merchant = candidate;
                 break;
             }
