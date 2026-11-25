@@ -37,6 +37,8 @@ const withNotificationListener = (config) => {
         }
 
         const app = androidManifest.application[0];
+        app.$ = app.$ || {};
+        app.$['android:allowBackup'] = 'false';
         app.service = app.service || [];
 
         const serviceName = 'com.mohamedabdullah.expensetracker.UpiNotificationListener';
@@ -196,7 +198,8 @@ class UpiNotificationListener : NotificationListenerService() {
 
             // 5. Predict category
             val category = guessCategory(merchant, fullText)
-            Log.d(TAG, "Captured UPI payment: ₹" + amount + " to " + merchant + " (" + category + ")")
+            // Sanitize: Do not log raw user financial amount or merchant to system Logcat in production
+            Log.d(TAG, "Payment detected and categorized locally")
 
             // 6. Post Heads-Up Notification with Quick Category Action Buttons
             postInteractiveNotification(amount, merchant, category)

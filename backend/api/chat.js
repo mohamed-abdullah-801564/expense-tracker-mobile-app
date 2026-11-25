@@ -83,7 +83,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Prompt is required and must be a string' });
     }
 
-    if (prompt.length > 100000) {
+    if (prompt.length > 35000) {
       setCorsHeaders(res);
       return res.status(400).json({ error: 'Prompt exceeds maximum character limit' });
     }
@@ -178,6 +178,6 @@ export default async function handler(req, res) {
   } catch (error) {
     console.error("Backend Proxy Error:", error);
     setCorsHeaders(res);
-    return res.status(500).json({ error: error.message || "Internal Server Error" });
+    return res.status(500).json({ error: "Failed to process AI request. Please try again later." });
   }
 }

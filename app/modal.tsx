@@ -7,11 +7,11 @@ export default function ModalScreen() {
 
     return (
         <View style={styles.container}>
-            <Text style={styles.title}>Modal Screen</Text>
+            <Text style={styles.title}>Expense Tracker</Text>
             <View style={styles.separator} />
 
             <Text style={styles.description}>
-                This is a placeholder modal screen.
+                Track your expenses, manage budgets, and monitor your financial goals safely on-device.
             </Text>
 
             <View style={styles.buttonContainer}>

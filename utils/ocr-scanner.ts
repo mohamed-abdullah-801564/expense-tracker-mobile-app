@@ -87,11 +87,13 @@ Format:
   ]
 }`;
 
+    const appSecret = process.env.EXPO_PUBLIC_APP_SECRET || '';
     const response = await fetch(proxyUrl, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
             'Accept': 'application/json',
+            'x-app-secret': appSecret,
         },
         body: JSON.stringify({
             prompt: systemPrompt,
