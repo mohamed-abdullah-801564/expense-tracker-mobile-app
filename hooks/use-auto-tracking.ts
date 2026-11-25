@@ -50,18 +50,23 @@ export function useAutoTracking() {
 
     const promptAndroidNotificationListenerPermission = () => {
         Alert.alert(
-            'Enable Notification Access',
-            'To automatically record your GPay, PhonePe, and Bank payments, grant Expense Tracker "Notification Access" in Android Settings.\n\nYour data is read 100% on-device and never leaves your phone.',
+            'Prominent Disclosure: Notification Access',
+            'Expense Tracker needs Notification Access to automatically detect when you make payments via UPI or banking apps (such as Google Pay, PhonePe, and Paytm).\n\n• What we read: Only the payment amount and merchant name from payment alerts.\n• Privacy guarantee: 100% processed on-device. Your notifications are NEVER sent to any remote server or shared with third parties.\n• Control: You can disable this anytime in Settings.\n\nTap "Enable" to grant access in Android Settings.',
             [
-                { text: 'Later', style: 'cancel' },
+                { text: 'Not Now', style: 'cancel' },
                 {
-                    text: 'Open Settings',
+                    text: 'Enable Access',
                     onPress: async () => {
                         try {
-                            // Opens the Android Notification Access screen directly
-                            await Linking.openSettings();
+                            // On Android, sendIntent opens the exact "Device & app notifications" screen directly
+                            if (Platform.OS === 'android') {
+                                await Linking.sendIntent('android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS');
+                            } else {
+                                await Linking.openSettings();
+                            }
                         } catch (err) {
-                            console.warn('Could not open settings:', err);
+                            console.warn('Could not open listener settings, falling back to openSettings:', err);
+                            await Linking.openSettings();
                         }
                     },
                 },

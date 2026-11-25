@@ -10,6 +10,7 @@ import {
     Alert,
     Animated,
     Switch,
+    Linking,
 } from 'react-native';
 import {
     X,
@@ -420,6 +421,24 @@ export default function PaywallModal({ visible, onClose, reason = 'general' }: P
                         <TouchableOpacity onPress={handleRestore}>
                             <Text style={styles.restoreText}>Restore Purchases</Text>
                         </TouchableOpacity>
+
+                        {/* Mandatory Google Play Subscription Disclosures */}
+                        <View style={styles.legalLinksRow}>
+                            <TouchableOpacity
+                                onPress={() => Linking.openURL('https://mohamedabdullah.github.io/privacy-policy/').catch(() => Alert.alert('Privacy Policy', 'Your financial data is stored 100% locally on your device and is never uploaded or shared.'))}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            >
+                                <Text style={styles.legalLinkText}>Privacy Policy</Text>
+                            </TouchableOpacity>
+                            <Text style={styles.legalDivider}>•</Text>
+                            <TouchableOpacity
+                                onPress={() => Linking.openURL('https://mohamedabdullah.github.io/terms/').catch(() => Alert.alert('Terms of Use', 'Subscriptions renew automatically unless canceled in Google Play Store settings.'))}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            >
+                                <Text style={styles.legalLinkText}>Terms of Use</Text>
+                            </TouchableOpacity>
+                        </View>
+
                         <Text style={styles.termsText}>
                             Payments are securely processed via Google Play Store. Cancel anytime from Google Play Store &gt; Subscriptions. Auto-renews until cancelled.
                         </Text>
@@ -702,6 +721,23 @@ const createStyles = (colors: any) => StyleSheet.create({
         alignItems: 'center',
         marginTop: 16,
         gap: 8,
+    },
+    legalLinksRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        paddingVertical: 2,
+    },
+    legalLinkText: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: colors.primary,
+        textDecorationLine: 'underline',
+    },
+    legalDivider: {
+        fontSize: 12,
+        color: colors.textSecondary,
     },
     restoreText: {
         fontSize: 13,

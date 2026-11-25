@@ -1092,6 +1092,48 @@ export default function SettingsScreen() {
                         </Text>
                     </View>
                 </View>
+
+                {/* About & Legal (Google Play Store Compliance) */}
+                <View style={styles.section}>
+                    <Text style={styles.sectionTitle}>About & Legal</Text>
+
+                    <TouchableOpacity
+                        style={styles.dataButton}
+                        onPress={() => Linking.openURL('https://mohamedabdullah.github.io/privacy-policy/').catch(() => Alert.alert('Privacy Policy', 'Your financial data is stored 100% locally on your device and is never uploaded or shared.'))}
+                    >
+                        <View style={styles.settingLeft}>
+                            <Shield size={20} color={colors.primary} />
+                            <Text style={styles.dataButtonText}>Privacy Policy</Text>
+                        </View>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        style={styles.dataButton}
+                        onPress={() => Linking.openURL('https://mohamedabdullah.github.io/terms/').catch(() => Alert.alert('Terms of Use', 'Subscriptions renew automatically unless canceled in Google Play Store settings.'))}
+                    >
+                        <View style={styles.settingLeft}>
+                            <FileText size={20} color={colors.primary} />
+                            <Text style={styles.dataButtonText}>Terms of Use (EULA)</Text>
+                        </View>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        style={styles.dataButton}
+                        onPress={() => setShowHowItWorks(true)}
+                    >
+                        <View style={styles.settingLeft}>
+                            <HelpCircle size={20} color={colors.primary} />
+                            <Text style={styles.dataButtonText}>How It Works & Guide</Text>
+                        </View>
+                    </TouchableOpacity>
+
+                    <View style={[styles.settingItem, { borderBottomWidth: 0, paddingBottom: 4, paddingTop: 10 }]}>
+                        <View style={styles.settingLeft}>
+                            <Text style={{ fontSize: 13, color: colors.textSecondary }}>App Version</Text>
+                        </View>
+                        <Text style={{ fontSize: 13, fontWeight: '600', color: colors.textSecondary }}>1.0.2 (Build 1)</Text>
+                    </View>
+                </View>
             </ScrollView>
 
             <Modal

@@ -157,6 +157,13 @@ function useCreateNotificationContext() {
         }
     }, []);
 
+    // Prompt for runtime notification permission on Android 13+ / iOS on initial app launch
+    useEffect(() => {
+        if (Platform.OS !== 'web') {
+            requestPermissions();
+        }
+    }, [requestPermissions]);
+
     const scheduleNotification = useCallback(async (title: string, body: string, trigger?: any) => {
         if (Platform.OS === 'web') return;
 
