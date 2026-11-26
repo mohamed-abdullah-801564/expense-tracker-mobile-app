@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
+import * as Notifications from 'expo-notifications';
 import {
     Moon,
     Sun,
@@ -890,39 +891,48 @@ export default function SettingsScreen() {
                             <TouchableOpacity
                                 style={[styles.testTrackingButton, { borderColor: colors.border }]}
                                 onPress={() => {
+                                    const fireTest = async (amount: number, merchant: string, category: string) => {
+                                        if (Platform.OS !== 'web') {
+                                            try {
+                                                await Notifications.scheduleNotificationAsync({
+                                                    content: {
+                                                        title: `💸 Payment Detected: ₹${amount}`,
+                                                        body: `Paid to ${merchant} • Select category or tap to edit`,
+                                                        data: {
+                                                            url: `expensetracker://upi-detected?amount=${amount}&merchant=${encodeURIComponent(merchant)}&category=${encodeURIComponent(category)}`
+                                                        },
+                                                        sound: 'default',
+                                                        priority: Notifications.AndroidNotificationPriority.MAX,
+                                                    },
+                                                    trigger: null,
+                                                });
+                                            } catch (err) {
+                                                console.log('Error scheduling test notification:', err);
+                                            }
+                                        }
+
+                                        triggerUpiReview({
+                                            amount,
+                                            merchant,
+                                            category,
+                                        });
+                                    };
+
                                     Alert.alert(
                                         'Test Auto-Tracking',
-                                        'Simulate a payment notification to test the review popup:',
+                                        'Send a live heads-up notification and review card:',
                                         [
                                             {
                                                 text: 'GPay ₹450 (Swiggy)',
-                                                onPress: () => {
-                                                    triggerUpiReview({
-                                                        amount: 450,
-                                                        merchant: 'Swiggy',
-                                                        category: 'Food',
-                                                    });
-                                                }
+                                                onPress: () => fireTest(450, 'Swiggy', 'Food')
                                             },
                                             {
                                                 text: 'PhonePe ₹120 (Chai)',
-                                                onPress: () => {
-                                                    triggerUpiReview({
-                                                        amount: 120,
-                                                        merchant: 'Chai Point',
-                                                        category: 'Food',
-                                                    });
-                                                }
+                                                onPress: () => fireTest(120, 'Chai Point', 'Food')
                                             },
                                             {
                                                 text: 'PhonePe ₹500 (Friend)',
-                                                onPress: () => {
-                                                    triggerUpiReview({
-                                                        amount: 500,
-                                                        merchant: 'Ramesh',
-                                                        category: 'Other',
-                                                    });
-                                                }
+                                                onPress: () => fireTest(500, 'Ramesh', 'Other')
                                             },
                                             { text: 'Cancel', style: 'cancel' }
                                         ]
@@ -931,7 +941,7 @@ export default function SettingsScreen() {
                             >
                                 <Zap size={16} color={colors.primary} />
                                 <Text style={[styles.testTrackingText, { color: colors.primary }]}>
-                                    Test Review Popup & Edit Name
+                                    Test Live UPI Notification & Review
                                 </Text>
                             </TouchableOpacity>
                         </View>

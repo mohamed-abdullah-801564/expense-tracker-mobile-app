@@ -110,7 +110,7 @@ class UpiNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val TAG = "UpiNotificationListener"
-        private const val CHANNEL_ID = "upi_expense_tracking_v2"
+        private const val CHANNEL_ID = "upi_expense_tracking_v3"
         private const val CHANNEL_NAME = "UPI Payment Alerts"
         private const val NOTIFICATION_ID_BASE = 99000
 
@@ -323,11 +323,22 @@ class UpiNotificationListener : NotificationListenerService() {
     private fun postInteractiveNotification(amount: Double, merchant: String, category: String) {
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
+        val smallIcon = if (applicationInfo.icon != 0) applicationInfo.icon else android.R.drawable.ic_dialog_info
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val soundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+            val audioAttributes = android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
             val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Alerts when UPI and bank payments are detected"
                 enableVibration(true)
+                vibrationPattern = longArrayOf(0, 300, 200, 300)
                 setShowBadge(true)
+                setSound(soundUri, audioAttributes)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             }
             notificationManager.createNotificationChannel(channel)
         }
@@ -365,13 +376,16 @@ class UpiNotificationListener : NotificationListenerService() {
         val formattedAmount = if (amount % 1.0 == 0.0) String.format("%.0f", amount) else String.format("%.2f", amount)
 
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(smallIcon)
             .setContentTitle("💸 Payment Detected: ₹" + formattedAmount)
             .setContentText("Paid to " + merchant + " • Select category or tap to edit")
             .setStyle(NotificationCompat.BigTextStyle().bigText("₹" + formattedAmount + " paid to " + merchant + " (" + category + ").\\nTap a quick category below, or tap to edit."))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_EVENT)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
             .setContentIntent(editPendingIntent)
             .addAction(0, "🍔 Food", foodPendingIntent)
             .addAction(0, "🛍️ Shop", shopPendingIntent)
