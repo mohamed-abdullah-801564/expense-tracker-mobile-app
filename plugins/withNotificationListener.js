@@ -66,6 +66,19 @@ const withNotificationListener = (config) => {
             });
         }
 
+        // Register internal non-exported BroadcastReceiver for background quick-save & dismiss actions
+        app.receiver = app.receiver || [];
+        const receiverName = 'com.mohamedabdullah.expensetracker.UpiQuickActionReceiver';
+        const receiverExists = app.receiver.some((r) => r.$ && r.$['android:name'] === receiverName);
+        if (!receiverExists) {
+            app.receiver.push({
+                $: {
+                    'android:name': receiverName,
+                    'android:exported': 'false',
+                },
+            });
+        }
+
         return config;
     });
 
@@ -98,12 +111,19 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.regex.Pattern
 
 class UpiNotificationListener : NotificationListenerService() {
@@ -113,6 +133,20 @@ class UpiNotificationListener : NotificationListenerService() {
         private const val CHANNEL_ID = "upi_expense_tracking_v3"
         private const val CHANNEL_NAME = "UPI Payment Alerts"
         private const val NOTIFICATION_ID_BASE = 99000
+        private const val DEDUP_WINDOW_MS = 3 * 60 * 1000L // 3 minutes
+        private val REQUEST_CODE_COUNTER = AtomicInteger(1000)
+        private val NOTIFICATION_COUNTER = AtomicInteger(0)
+        private val RECENT_PAYMENTS = ConcurrentHashMap<String, Long>()
+
+        private val EXCLUDED_PACKAGES = setOf(
+            "com.whatsapp",
+            "com.whatsapp.w4b",
+            "org.telegram.messenger",
+            "com.facebook.orca",
+            "com.instagram.android",
+            "com.discord",
+            "com.snapchat.android"
+        )
 
         // Known payment, banking and SMS packages across OnePlus, Xiaomi, Vivo, Samsung, Google, Truecaller
         private val PAYMENT_PACKAGES = setOf(
@@ -136,11 +170,57 @@ class UpiNotificationListener : NotificationListenerService() {
             Pattern.CASE_INSENSITIVE
         )
 
-        // Incoming money / credit indicator keywords (to ignore)
-        private val CREDIT_KEYWORDS = Pattern.compile(
-            "\\\\b(received|credited|refund|refunded|request from|added to wallet|cashback)\\\\b",
+        // Explicit outbound debit phrases required to override a credit/refund match
+        private val OUTBOUND_DEBIT_OVERRIDE = Pattern.compile(
+            "\\\\b(debited|spent|withdrawn|dr|you paid|paid to|sent to|transferred to|transfer to|(?:paid|sent|transferred|transfer|payment of)\\\\s+(?:₹|rs\\\\.?|inr)?\\\\s*[\\\\d,.]+\\\\s+to)\\\\b",
             Pattern.CASE_INSENSITIVE
         )
+
+        // Incoming money / credit indicator keywords (to ignore)
+        private val CREDIT_KEYWORDS = Pattern.compile(
+            "\\\\b(received|credited|refund|refunded|request from|requested|sent you|added to wallet|cashback|reward)\\\\b",
+            Pattern.CASE_INSENSITIVE
+        )
+    }
+
+    private fun readAsyncStorageValue(key: String): String? {
+        return try {
+            val dbFile = applicationContext.getDatabasePath("RKStorage")
+            if (!dbFile.exists()) return null
+            val db = SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+            db.use { database ->
+                database.rawQuery(
+                    "SELECT value FROM catalystLocalStorage WHERE key = ? LIMIT 1",
+                    arrayOf(key)
+                ).use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun isAutoTrackingAuthorized(): Boolean {
+        val enabled = readAsyncStorageValue("auto_tracking_enabled")
+        if (enabled != "true") return false
+
+        val subRaw = readAsyncStorageValue("user_subscription_state_v1") ?: return false
+        return try {
+            val json = JSONObject(subRaw)
+            if (json.optBoolean("isPro", false)) return true
+            if (!json.optBoolean("trialActive", false)) return false
+            val endsAt = json.optString("trialEndsAt", "")
+            if (endsAt.isEmpty()) return false
+            val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val normalized = endsAt.substringBefore(".").substringBefore("Z")
+            val endTime = parser.parse(normalized)?.time ?: return false
+            System.currentTimeMillis() <= endTime
+        } catch (_: Exception) {
+            false
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -149,17 +229,19 @@ class UpiNotificationListener : NotificationListenerService() {
 
         try {
             val packageName = sbn.packageName ?: ""
-            // Ignore notifications posted by Expense Tracker itself
-            if (packageName == applicationContext.packageName) return
+            // Ignore notifications posted by Expense Tracker itself or chat/social apps
+            if (packageName == applicationContext.packageName || EXCLUDED_PACKAGES.contains(packageName)) return
+
+            if (!isAutoTrackingAuthorized()) return
 
             val isRelevantApp = PAYMENT_PACKAGES.contains(packageName) ||
                 packageName.contains("bank") ||
-                packageName.contains("pay") ||
+                packageName.contains(".pay") ||
+                packageName.endsWith("pay") ||
                 packageName.contains("upi") ||
                 packageName.contains("messaging") ||
                 packageName.contains("mms") ||
                 packageName.contains("sms") ||
-                packageName.contains("message") ||
                 packageName.contains("truecaller") ||
                 packageName.contains("telephony")
 
@@ -169,12 +251,19 @@ class UpiNotificationListener : NotificationListenerService() {
             val title = extras.getCharSequence("android.title")?.toString() ?: ""
             val text = extras.getCharSequence("android.text")?.toString() ?: ""
             val bigText = extras.getCharSequence("android.bigText")?.toString() ?: ""
-            val fullText = (title + " " + text + " " + bigText).trim()
+            val rawCombined = (title + " " + text + " " + bigText)
+            val fullText = rawCombined
+                .replace("\\u00A0", " ")
+                .replace("\\u200B", "")
+                .replace("\\u200C", "")
+                .replace("\\u200D", "")
+                .replace(Regex("\\\\s+"), " ")
+                .trim()
 
             if (fullText.isEmpty()) return
 
-            // 1. Ignore if incoming credit/refund (unless there is also a debit keyword)
-            if (CREDIT_KEYWORDS.matcher(fullText).find() && !DEBIT_KEYWORDS.matcher(fullText).find()) {
+            // 1. Ignore if incoming credit/refund unless an explicit outbound debit phrase is present
+            if (CREDIT_KEYWORDS.matcher(fullText).find() && !OUTBOUND_DEBIT_OVERRIDE.matcher(fullText).find()) {
                 return
             }
 
@@ -185,9 +274,21 @@ class UpiNotificationListener : NotificationListenerService() {
 
             // 3. Extract amount
             val amount = extractAmount(fullText) ?: return
-            if (amount <= 0.0) return
+            if (amount <= 0.0 || amount > 1000000.0) return
 
-            // 4. Extract merchant / recipient name
+            // 4. Deduplicate same payment amount across GPay/PhonePe + Bank SMS within 3 minutes
+            val now = System.currentTimeMillis()
+            val dedupKey = Math.round(amount * 100).toString()
+            val lastSeen = RECENT_PAYMENTS[dedupKey]
+            if (lastSeen != null && (now - lastSeen) < DEDUP_WINDOW_MS) {
+                return
+            }
+            RECENT_PAYMENTS[dedupKey] = now
+            if (RECENT_PAYMENTS.size > 100) {
+                RECENT_PAYMENTS.entries.removeIf { (now - it.value) >= DEDUP_WINDOW_MS }
+            }
+
+            // 5. Extract merchant / recipient name
             var merchant = extractMerchant(fullText, title)
             if (merchant.isEmpty()) {
                 merchant = if (packageName.contains("paisa") || packageName.contains("gpay")) "Google Pay"
@@ -196,12 +297,12 @@ class UpiNotificationListener : NotificationListenerService() {
                            else "UPI Payment"
             }
 
-            // 5. Predict category
+            // 6. Predict category
             val category = guessCategory(merchant, fullText)
             // Sanitize: Do not log raw user financial amount or merchant to system Logcat in production
             Log.d(TAG, "Payment detected and categorized locally")
 
-            // 6. Post Heads-Up Notification with Quick Category Action Buttons
+            // 7. Post minimal Heads-Up Notification with Quick Save, Edit/Category, and Dismiss
             postInteractiveNotification(amount, merchant, category)
         } catch (e: Exception) {
             Log.e(TAG, "Error in onNotificationPosted", e)
@@ -209,7 +310,7 @@ class UpiNotificationListener : NotificationListenerService() {
     }
 
     private fun extractAmount(text: String): Double? {
-        // Strategy 1: Symbol prefix: ₹150, Rs. 150, Rs 150, INR 150
+        // Strategy 1: Symbol prefix: ₹80, ₹ 80, Rs.80/-, Rs. 150, Rs 150, INR 150
         val p1 = Pattern.compile("(?:₹|rs\\\\.?|inr)\\\\s*([\\\\d,]+(?:\\\\.\\\\d{1,2})?)", Pattern.CASE_INSENSITIVE)
         val m1 = p1.matcher(text)
         if (m1.find()) {
@@ -218,8 +319,8 @@ class UpiNotificationListener : NotificationListenerService() {
             if (amt != null && amt > 0) return amt
         }
 
-        // Strategy 2: Amount before debit/paid: "150.00 debited", "500 paid", "250 spent"
-        val p2 = Pattern.compile("([\\\\d,]+(?:\\\\.\\\\d{1,2})?)\\\\s*(?:debited|paid|spent|sent|transferred)", Pattern.CASE_INSENSITIVE)
+        // Strategy 2: Amount before INR/debited/paid: "80.00 INR debited", "150.00 debited", "500 paid", "250 spent"
+        val p2 = Pattern.compile("([\\\\d,]+(?:\\\\.\\\\d{1,2})?)\\\\s*(?:inr|debited|paid|spent|sent|transferred)", Pattern.CASE_INSENSITIVE)
         val m2 = p2.matcher(text)
         if (m2.find()) {
             val str = m2.group(1)?.replace(",", "")
@@ -295,12 +396,20 @@ class UpiNotificationListener : NotificationListenerService() {
     private fun guessCategory(merchant: String, fullText: String): String {
         val lower = (merchant + " " + fullText).lowercase()
         return when {
-            lower.contains("swiggy") || lower.contains("zomato") || lower.contains("chai") ||
-            lower.contains("tea") || lower.contains("food") || lower.contains("cafe") ||
-            lower.contains("restaurant") || lower.contains("coffee") || lower.contains("bakery") -> "Food"
+            lower.contains("chai") || lower.contains("tea") || lower.contains("coffee") ||
+            lower.contains("cafe") || lower.contains("bakery") || lower.contains("samosa") ||
+            lower.contains("snack") || lower.contains("biscuit") -> "Snacks"
+
+            lower.contains("juice") || lower.contains("soda") || lower.contains("milkshake") ||
+            lower.contains("drink") || lower.contains("beverage") -> "Drinks"
+
+            lower.contains("swiggy") || lower.contains("zomato") || lower.contains("food") ||
+            lower.contains("restaurant") || lower.contains("biryani") || lower.contains("meal") ||
+            lower.contains("lunch") || lower.contains("dinner") || lower.contains("breakfast") -> "Food"
 
             lower.contains("uber") || lower.contains("ola") || lower.contains("rapido") ||
-            lower.contains("metro") || lower.contains("petrol") || lower.contains("fuel") -> "Transport"
+            lower.contains("metro") || lower.contains("petrol") || lower.contains("fuel") ||
+            lower.contains("cab") || lower.contains("auto") || lower.contains("irctc") -> "Transport"
 
             lower.contains("amazon") || lower.contains("flipkart") || lower.contains("myntra") ||
             lower.contains("blinkit") || lower.contains("zepto") || lower.contains("mart") ||
@@ -344,42 +453,45 @@ class UpiNotificationListener : NotificationListenerService() {
         }
 
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+        val notificationId = NOTIFICATION_ID_BASE + (NOTIFICATION_COUNTER.incrementAndGet() % 1000)
 
-        // 1. Action Button: 🍔 Food (Quick save without opening modal)
-        val foodUri = Uri.parse("expensetracker://upi-quick-save?amount=" + amount + "&merchant=" + Uri.encode(merchant) + "&category=Food")
-        val foodIntent = Intent(Intent.ACTION_VIEW, foodUri).apply {
-            this.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+        // 1. Background Quick Save button (does NOT open the app; saves directly to queue and dismisses)
+        val saveIntent = Intent(this, UpiQuickActionReceiver::class.java).apply {
+            action = UpiQuickActionReceiver.ACTION_QUICK_SAVE
+            putExtra(UpiQuickActionReceiver.EXTRA_AMOUNT, amount)
+            putExtra(UpiQuickActionReceiver.EXTRA_MERCHANT, merchant)
+            putExtra(UpiQuickActionReceiver.EXTRA_CATEGORY, category)
+            putExtra(UpiQuickActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
         }
-        val foodPendingIntent = PendingIntent.getActivity(this, (System.currentTimeMillis() % 10000).toInt() + 1, foodIntent, flags)
+        val savePendingIntent = PendingIntent.getBroadcast(this, REQUEST_CODE_COUNTER.incrementAndGet(), saveIntent, flags)
 
-        // 2. Action Button: 🛍️ Shopping (Quick save without opening modal)
-        val shopUri = Uri.parse("expensetracker://upi-quick-save?amount=" + amount + "&merchant=" + Uri.encode(merchant) + "&category=Shopping")
-        val shopIntent = Intent(Intent.ACTION_VIEW, shopUri).apply {
-            this.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        val shopPendingIntent = PendingIntent.getActivity(this, (System.currentTimeMillis() % 10000).toInt() + 2, shopIntent, flags)
-
-        // 3. Action Button: 🚕 Cab (Quick save without opening modal)
-        val cabUri = Uri.parse("expensetracker://upi-quick-save?amount=" + amount + "&merchant=" + Uri.encode(merchant) + "&category=Transport")
-        val cabIntent = Intent(Intent.ACTION_VIEW, cabUri).apply {
-            this.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        val cabPendingIntent = PendingIntent.getActivity(this, (System.currentTimeMillis() % 10000).toInt() + 3, cabIntent, flags)
-
-        // 4. Action Button: ✏️ Edit (Opens review modal so user can type & edit custom name)
-        val editUri = Uri.parse("expensetracker://upi-detected?amount=" + amount + "&merchant=" + Uri.encode(merchant) + "&category=" + Uri.encode(category))
+        // 2. Edit / Choose Category button & Notification Tap (opens minimal review popup with Category dropdown)
+        val editUri = Uri.parse(
+            "expensetracker://upi-detected?amount=" + amount +
+                "&merchant=" + Uri.encode(merchant) +
+                "&category=" + Uri.encode(category) +
+                "&nid=" + notificationId
+        )
         val editIntent = Intent(Intent.ACTION_VIEW, editUri).apply {
+            setPackage(applicationContext.packageName)
             this.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
         }
-        val editPendingIntent = PendingIntent.getActivity(this, (System.currentTimeMillis() % 10000).toInt() + 4, editIntent, flags)
+        val editPendingIntent = PendingIntent.getActivity(this, REQUEST_CODE_COUNTER.incrementAndGet(), editIntent, flags)
 
-        val formattedAmount = if (amount % 1.0 == 0.0) String.format("%.0f", amount) else String.format("%.2f", amount)
+        // 3. Dismiss button (clears notification in background without opening the app)
+        val dismissIntent = Intent(this, UpiQuickActionReceiver::class.java).apply {
+            action = UpiQuickActionReceiver.ACTION_DISMISS
+            putExtra(UpiQuickActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+        }
+        val dismissPendingIntent = PendingIntent.getBroadcast(this, REQUEST_CODE_COUNTER.incrementAndGet(), dismissIntent, flags)
+
+        val formattedAmount = if (amount % 1.0 == 0.0) String.format(Locale.US, "%.0f", amount) else String.format(Locale.US, "%.2f", amount)
 
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(smallIcon)
-            .setContentTitle("💸 Payment Detected: ₹" + formattedAmount)
-            .setContentText("Paid to " + merchant + " • Select category or tap to edit")
-            .setStyle(NotificationCompat.BigTextStyle().bigText("₹" + formattedAmount + " paid to " + merchant + " (" + category + ").\\nTap a quick category below, or tap to edit."))
+            .setContentTitle("💸 Paid ₹" + formattedAmount + " • " + merchant)
+            .setContentText("Category: " + category + " • Tap Save or Edit Category")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("₹" + formattedAmount + " paid to " + merchant + " (" + category + ").\\nTap Save to record silently, or Category / Edit to change."))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -387,13 +499,11 @@ class UpiNotificationListener : NotificationListenerService() {
             .setAutoCancel(true)
             .setOnlyAlertOnce(false)
             .setContentIntent(editPendingIntent)
-            .addAction(0, "🍔 Food", foodPendingIntent)
-            .addAction(0, "🛍️ Shop", shopPendingIntent)
-            .addAction(0, "🚕 Cab", cabPendingIntent)
-            .addAction(0, "✏️ Edit", editPendingIntent)
+            .addAction(0, "✅ Save (" + category + ")", savePendingIntent)
+            .addAction(0, "✏️ Category / Edit", editPendingIntent)
+            .addAction(0, "✕ Dismiss", dismissPendingIntent)
             .build()
 
-        val notificationId = NOTIFICATION_ID_BASE + (System.currentTimeMillis() % 1000).toInt()
         notificationManager.notify(notificationId, notification)
     }
 
@@ -403,6 +513,111 @@ class UpiNotificationListener : NotificationListenerService() {
 }
 `;
             fs.writeFileSync(kotlinFile, kotlinContent, 'utf8');
+
+            const receiverFile = path.join(targetDir, 'UpiQuickActionReceiver.kt');
+            const receiverContent = `package com.mohamedabdullah.expensetracker
+
+import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.database.sqlite.SQLiteDatabase
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+class UpiQuickActionReceiver : BroadcastReceiver() {
+
+    companion object {
+        private const val TAG = "UpiQuickActionReceiver"
+        const val ACTION_QUICK_SAVE = "com.mohamedabdullah.expensetracker.ACTION_UPI_QUICK_SAVE"
+        const val ACTION_DISMISS = "com.mohamedabdullah.expensetracker.ACTION_UPI_DISMISS"
+        const val EXTRA_AMOUNT = "amount"
+        const val EXTRA_MERCHANT = "merchant"
+        const val EXTRA_CATEGORY = "category"
+        const val EXTRA_NOTIFICATION_ID = "notificationId"
+        private const val PENDING_KEY = "pending_upi_expenses"
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
+        if (notificationId != -1) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(notificationId)
+        }
+
+        if (intent.action == ACTION_DISMISS) {
+            return
+        }
+
+        if (intent.action == ACTION_QUICK_SAVE) {
+            val amount = intent.getDoubleExtra(EXTRA_AMOUNT, 0.0)
+            if (amount <= 0.0 || amount.isNaN() || amount.isInfinite()) return
+
+            val merchant = (intent.getStringExtra(EXTRA_MERCHANT) ?: "UPI Payment").trim().ifEmpty { "UPI Payment" }.take(80)
+            val category = (intent.getStringExtra(EXTRA_CATEGORY) ?: "Other").trim().ifEmpty { "Other" }
+
+            try {
+                val nowIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }.format(Date())
+
+                val item = JSONObject().apply {
+                    put("id", "upi-" + System.currentTimeMillis() + "-" + (Math.random() * 10000).toInt())
+                    put("amount", amount)
+                    put("description", merchant)
+                    put("category", category)
+                    put("date", nowIso)
+                    put("createdAt", nowIso)
+                    put("source", "auto_upi")
+                }
+
+                val dbFile = context.applicationContext.getDatabasePath("RKStorage")
+                val db = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+                db.use { database ->
+                    database.execSQL("CREATE TABLE IF NOT EXISTS catalystLocalStorage (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+                    var existingArray = JSONArray()
+                    database.rawQuery(
+                        "SELECT value FROM catalystLocalStorage WHERE key = ? LIMIT 1",
+                        arrayOf(PENDING_KEY)
+                    ).use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val raw = cursor.getString(0)
+                            if (!raw.isNullOrEmpty()) {
+                                existingArray = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+                            }
+                        }
+                    }
+                    existingArray.put(item)
+                    database.execSQL(
+                        "INSERT OR REPLACE INTO catalystLocalStorage (key, value) VALUES (?, ?)",
+                        arrayOf(PENDING_KEY, existingArray.toString())
+                    )
+                }
+
+                val formattedAmount = if (amount % 1.0 == 0.0) String.format(Locale.US, "%.0f", amount) else String.format(Locale.US, "%.2f", amount)
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(
+                        context.applicationContext,
+                        "Saved ₹" + formattedAmount + " • " + merchant + " (" + category + ")",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to queue background UPI expense", e)
+            }
+        }
+    }
+}
+`;
+            fs.writeFileSync(receiverFile, receiverContent, 'utf8');
             return config;
         },
     ]);

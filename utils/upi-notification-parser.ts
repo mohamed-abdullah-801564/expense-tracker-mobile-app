@@ -72,10 +72,10 @@ export function parseUpiNotification(
 
     const lowerText = fullText.toLowerCase();
 
-    // 1. Filter out credits, refunds, money received, incoming requests
+    // 1. Filter out credits, refunds, money received, incoming requests unless an explicit outbound debit phrase appears
     const isCreditOrIgnore =
         /\b(received|credited|cashback|refund|refunded|request from|requested|sent you|added to wallet|reward)\b/i.test(lowerText) &&
-        !/\b(debited|paid|spent|sent to)\b/i.test(lowerText);
+        !/\b(debited|spent|withdrawn|dr|you paid|paid to|sent to|transferred to|transfer to|(?:paid|sent|transferred|transfer|payment of)\s+(?:₹|rs\.?|inr)?\s*[\d,.]+\s+to)\b/i.test(lowerText);
 
     if (isCreditOrIgnore) {
         return null;
