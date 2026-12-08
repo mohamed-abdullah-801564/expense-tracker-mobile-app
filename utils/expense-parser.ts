@@ -1,5 +1,6 @@
 import { ParsedExpense } from '@/types/expense';
 import { CATEGORIES } from '@/constants/categories';
+import { posthog } from './posthog';
 
 export const MAX_AMOUNT = 1000000;
 export const MIN_AMOUNT = 0.01;
@@ -51,6 +52,12 @@ export async function parseExpenseWithAI(input: string, currencySymbol: string =
         }
 
         const appSecret = process.env.EXPO_PUBLIC_APP_SECRET;
+        let posthogDistinctId: string | undefined;
+        try {
+            posthogDistinctId = posthog ? await posthog.getDistinctId() : undefined;
+        } catch {
+            // Analytics identity must not affect expense parsing.
+        }
         const response = await fetch(proxyUrl, {
             method: 'POST',
             headers: {
@@ -61,6 +68,7 @@ export async function parseExpenseWithAI(input: string, currencySymbol: string =
                 mode: 'parse_expense',
                 prompt: input,
                 homeCurrencyCode,
+                ...(posthogDistinctId ? { posthogDistinctId } : {}),
             }),
             signal: controller.signal
         });

@@ -1,5 +1,31 @@
 import crypto from "crypto";
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { PostHog } from "posthog-node";
+import { randomUUID } from "node:crypto";
+
+const posthogProjectToken = process.env.POSTHOG_API_KEY;
+const posthogHost = process.env.POSTHOG_HOST;
+
+if (process.env.NODE_ENV !== 'production') {
+  if (!posthogProjectToken) {
+    console.warn('POSTHOG_API_KEY variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once POSTHOG_API_KEY is configured');
+  }
+  if (!posthogHost) {
+    console.warn('POSTHOG_HOST variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once POSTHOG_HOST is configured');
+  }
+}
+
+const posthog = posthogProjectToken && posthogHost
+  ? new PostHog(posthogProjectToken, {
+      host: posthogHost,
+      privacyMode: false,
+      flushAt: 1,
+      flushInterval: 0,
+      requestTimeout: 2000,
+      fetchRetryCount: 0,
+    })
+  : null;
+const processAiSessionId = `serverless-${process.pid}-${randomUUID()}`;
 
 export const config = {
   api: {
@@ -166,6 +192,57 @@ const rateLimitMap = new Map();
 const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute
 const MAX_REQUESTS_PER_WINDOW = 30;
 
+async function captureGeminiGeneration({
+  traceId,
+  distinctId,
+  model,
+  contents,
+  systemInstruction,
+  response,
+  output,
+  latency,
+  error,
+}) {
+  if (!posthog) return;
+
+  const usage = response?.usageMetadata;
+  const properties = {
+    $ai_trace_id: traceId,
+    $ai_session_id: processAiSessionId,
+    $ai_span_id: randomUUID(),
+    $ai_span_name: 'gemini_generate_content',
+    $ai_model: model,
+    $ai_provider: 'gemini',
+    $ai_input: [
+      { role: 'system', content: systemInstruction },
+      { role: 'user', content: contents },
+    ],
+    $ai_output_choices: output
+      ? [{ role: 'assistant', content: output }]
+      : [],
+    $ai_latency: latency,
+    ...(usage?.promptTokenCount !== undefined && {
+      $ai_input_tokens: usage.promptTokenCount,
+    }),
+    ...(usage?.candidatesTokenCount !== undefined && {
+      $ai_output_tokens: usage.candidatesTokenCount,
+    }),
+    ...(response?.candidates?.[0]?.finishReason && {
+      $ai_stop_reason: response.candidates[0].finishReason,
+    }),
+    ...(error && {
+      $ai_is_error: true,
+      $ai_error: error?.message || String(error),
+    }),
+  };
+
+  await posthog.captureAiImmediate({
+    ...(distinctId ? { distinctId } : {}),
+    event: '$ai_generation',
+    properties,
+  }).catch(() => {});
+}
+
 function isRateLimited(ip) {
   const now = Date.now();
   const timestamps = rateLimitMap.get(ip) || [];
@@ -233,7 +310,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Invalid request body' });
     }
 
-    const { mode, prompt, image, mimeType, homeCurrencyCode } = req.body;
+    const { mode, prompt, image, mimeType, homeCurrencyCode, posthogDistinctId } = req.body;
     const systemInstructionText = buildSystemInstruction(mode, homeCurrencyCode);
     if (!systemInstructionText) {
       return res.status(400).json({ error: 'Invalid or missing task mode' });
@@ -287,19 +364,37 @@ export default async function handler(req, res) {
       'gemini-3.5-flash',
       'gemini-3.5-flash-lite'
     ].filter(Boolean).filter((m, i, self) => self.indexOf(m) === i);
+    const traceId = randomUUID();
+    const distinctId = typeof posthogDistinctId === 'string' && posthogDistinctId.length <= 200
+      ? posthogDistinctId
+      : undefined;
 
     let result = null;
     let lastError = null;
+    let selectedModel = null;
+    let selectedGenerationStartedAt = null;
 
     for (const modelName of fallbackModels) {
+      const generationStartedAt = Date.now();
       try {
         const modelInstance = genAI.getGenerativeModel({
           model: modelName,
           systemInstruction: systemInstructionText
         });
         result = await modelInstance.generateContent(contents);
+        selectedModel = modelName;
+        selectedGenerationStartedAt = generationStartedAt;
         if (result) break;
       } catch (geminiError) {
+        await captureGeminiGeneration({
+          traceId,
+          distinctId,
+          model: modelName,
+          contents,
+          systemInstruction: systemInstructionText,
+          latency: (Date.now() - generationStartedAt) / 1000,
+          error: geminiError,
+        });
         console.warn(`[Backend Proxy] Model ${modelName} failed:`, geminiError?.message || geminiError);
         lastError = geminiError;
       }
@@ -334,6 +429,19 @@ export default async function handler(req, res) {
     if (!text) {
       text = 'Unable to generate response.';
     }
+
+    await captureGeminiGeneration({
+      traceId,
+      distinctId,
+      model: selectedModel,
+      contents,
+      systemInstruction: systemInstructionText,
+      response,
+      output: text,
+      latency: selectedGenerationStartedAt
+        ? (Date.now() - selectedGenerationStartedAt) / 1000
+        : undefined,
+    });
 
     return res.status(200).json({ text });
   } catch (error) {

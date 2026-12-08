@@ -9,6 +9,7 @@ import { useTheme } from '@/hooks/theme-store';
 import { currencies } from '@/constants/currencies';
 import { getFallbackRate } from '@/utils/expense-parser';
 import { formatAmount } from '@/utils/format-currency';
+import { posthog } from '@/utils/posthog';
 
 interface ExpenseCardProps {
     expense: Expense;
@@ -97,6 +98,11 @@ export function ExpenseCard({ expense }: ExpenseCardProps) {
                     onPress: () => {
                         deleteExpense(expense.id);
                         deleteSplitExpensesByExpenseId(expense.id);
+                        posthog?.capture('expense_deleted', {
+                            category: expense.category,
+                            source: expense.source || 'manual',
+                            is_remittance: Boolean(expense.isRemittance),
+                        });
                     }
                 }
             ]

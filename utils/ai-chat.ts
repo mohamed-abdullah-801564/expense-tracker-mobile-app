@@ -1,4 +1,6 @@
 
+import { posthog } from './posthog';
+
 let lastRequestTime = 0;
 const COOLDOWN_MS = 10000;
 
@@ -87,6 +89,12 @@ ${prompt}
 `;
 
         const appSecret = process.env.EXPO_PUBLIC_APP_SECRET;
+        let posthogDistinctId: string | undefined;
+        try {
+            posthogDistinctId = posthog ? await posthog.getDistinctId() : undefined;
+        } catch {
+            // Analytics identity must not affect the assistant request.
+        }
         const response = await fetch(proxyUrl, {
             method: 'POST',
             headers: {
@@ -97,6 +105,7 @@ ${prompt}
             body: JSON.stringify({
                 mode: 'chat',
                 prompt: combinedPrompt,
+                ...(posthogDistinctId ? { posthogDistinctId } : {}),
             }),
         });
 
