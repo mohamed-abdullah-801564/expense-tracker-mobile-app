@@ -157,6 +157,8 @@ function AppContent() {
       <Stack>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
+        <Stack.Screen name="upi-detected" options={{ headerShown: false }} />
+        <Stack.Screen name="upi-quick-save" options={{ headerShown: false }} />
       </Stack>
       <GlobalStatusBar />
       <FloatingAIAssistant />

@@ -3,6 +3,7 @@ import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, Modal, Keyb
 import { X, Target } from 'lucide-react-native';
 import { parseBudgetWithAI } from '@/utils/budget-parser';
 import { validateAmount } from '@/utils/expense-parser';
+import { safeParseDate } from '@/utils/search-filter';
 import { useExpenses } from '@/hooks/expense-store';
 import { useTheme } from '@/hooks/theme-store';
 import { useExchangeRate } from '@/hooks/use-exchange-rate';
@@ -41,7 +42,11 @@ export default function SetBudgetSheet({ isVisible, onClose }: SetBudgetSheetPro
         const today = new Date();
         today.setHours(0, 0, 0, 0);
         return allExpenses
-            .filter(e => !e.isDeleted && new Date(e.date) >= today)
+            .filter(e => {
+                if (e.isDeleted) return false;
+                const parsedDate = safeParseDate(e.date);
+                return parsedDate ? parsedDate >= today : false;
+            })
             .reduce((sum, e) => sum + e.amount, 0);
     }, [budgetProgress, allExpenses]);
 
@@ -74,6 +79,12 @@ export default function SetBudgetSheet({ isVisible, onClose }: SetBudgetSheetPro
                         ? "Please specify the duration (e.g., '50000 for 1 month' or 'monthly salary 60000')."
                         : "Please specify the duration (e.g., '500 for 10 days' or '1000 for 1 month')."
                 );
+                setIsLoading(false);
+                return;
+            }
+
+            if (parsed.budget_days !== null && (!Number.isFinite(parsed.budget_days) || parsed.budget_days <= 0)) {
+                Alert.alert('Invalid Duration', 'Duration must be at least 1 day.');
                 setIsLoading(false);
                 return;
             }

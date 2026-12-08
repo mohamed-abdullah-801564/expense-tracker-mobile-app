@@ -22,8 +22,7 @@
       "package": "com.mohamedabdullah.expensetracker",
       "permissions": [
         "POST_NOTIFICATIONS",
-        "VIBRATE",
-        "RECEIVE_BOOT_COMPLETED"
+        "VIBRATE"
       ]
     },
     "web": {
@@ -49,7 +48,7 @@
       "expo-image",
       "expo-sharing",
       "expo-status-bar",
-      "./plugins/withNotificationListener.js"
+      "./plugins/withShareReceipt.js"
     ],
     "experiments": {
       "typedRoutes": true,

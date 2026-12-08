@@ -116,13 +116,12 @@ export function useAutoTracking() {
                 });
                 await AsyncStorage.setItem(RECENT_TRACKED_CACHE_KEY, JSON.stringify(validRecent));
 
-                // Add expense to store
-                const today = new Date().toISOString().split('T')[0];
+                // Add expense to store using full ISO timestamp so day-1 budget comparisons work across timezones
                 addExpense({
                     amount: parsed.amount,
                     description: parsed.merchant,
                     category: parsed.category,
-                    date: today,
+                    date: new Date().toISOString(),
                     source: 'auto_upi',
                 });
 

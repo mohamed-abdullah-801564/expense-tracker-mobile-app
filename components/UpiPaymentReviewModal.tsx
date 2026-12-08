@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
     View,
     Text,
@@ -10,13 +10,45 @@ import {
     KeyboardAvoidingView,
     Platform,
     DeviceEventEmitter,
+    ActivityIndicator,
+    Alert,
+    NativeModules,
 } from 'react-native';
 import * as Linking from 'expo-linking';
-import { Zap, X, Check, Tag, DollarSign } from 'lucide-react-native';
+import * as Notifications from 'expo-notifications';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Zap, X, Check, Tag, ChevronDown, ChevronUp, Sparkles } from 'lucide-react-native';
 import { useExpenses } from '@/hooks/expense-store';
 import { useTheme } from '@/hooks/theme-store';
+import { useSubscription } from '@/hooks/subscription-store';
 import { CATEGORIES, CATEGORY_COLORS } from '@/constants/categories';
 import { ExpenseCategory } from '@/types/expense';
+import { validateAmount } from '@/utils/expense-parser';
+import { checkDailyScanLimit, incrementDailyScanCount, scanUpiReceiptWithGemini } from '@/utils/ocr-scanner';
+import { detectCategoryFromText, parseSharedReceiptText } from '@/utils/upi-receipt-parser';
+
+const UPI_QUICK_SAVE_TOKEN_KEY = 'upi_quick_save_token';
+
+function generateQuickSaveToken(): string {
+    if (typeof globalThis !== 'undefined' && globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
+        const bytes = new Uint8Array(16);
+        globalThis.crypto.getRandomValues(bytes);
+        return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    }
+    return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}-${Math.random().toString(16).slice(2)}`;
+}
+
+function safeDecodeParam(value: string): string {
+    try {
+        return decodeURIComponent(value);
+    } catch {
+        return value;
+    }
+}
+
+function sanitizeMerchant(value: string): string {
+    return value.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 80) || 'UPI Payment';
+}
 
 export const UPI_REVIEW_EVENT = 'OPEN_UPI_PAYMENT_REVIEW';
 
@@ -37,63 +69,153 @@ export function triggerUpiReview(payload: UpiReviewPayload) {
 export function UpiPaymentReviewModal() {
     const { addExpense } = useExpenses();
     const { colors, isDarkMode } = useTheme();
+    const { canUseFeature, recordAiScan, openPaywall, isPro } = useSubscription();
 
     const [visible, setVisible] = useState<boolean>(false);
     const [amount, setAmount] = useState<string>('');
     const [merchant, setMerchant] = useState<string>('');
+    const [note, setNote] = useState<string>('');
     const [selectedCategory, setSelectedCategory] = useState<ExpenseCategory>('Food');
+    const [manualCategoryOverride, setManualCategoryOverride] = useState<boolean>(false);
+    const [dropdownOpen, setDropdownOpen] = useState<boolean>(false);
+    const [isScanningShare, setIsScanningShare] = useState<boolean>(false);
+    const [scanModeBadge, setScanModeBadge] = useState<'ai' | 'offline' | 'offline_limit' | null>(null);
 
-    // 1. Listen for deep links from Android heads-up notification tap
-    useEffect(() => {
-        const handleUrl = (event: { url: string }) => {
-            parseAndOpenFromUrl(event.url);
-        };
-
-        // Check if app was cold-launched from tapping the notification
-        Linking.getInitialURL().then(url => {
-            if (url) parseAndOpenFromUrl(url);
-        });
-
-        // Listen for incoming deep links while app is running in background/foreground
-        const subscription = Linking.addEventListener('url', handleUrl);
-        return () => subscription.remove();
+    const dismissUpiNotifications = useCallback(() => {
+        if (Platform.OS !== 'web') {
+            Notifications.dismissAllNotificationsAsync().catch(() => {});
+        }
     }, []);
 
-    // 2. Listen for in-app events (e.g. from Settings test buttons)
-    useEffect(() => {
-        const sub = DeviceEventEmitter.addListener(UPI_REVIEW_EVENT, (payload: UpiReviewPayload) => {
-            if (!payload) return;
-            const amtStr = typeof payload.amount === 'number' ? payload.amount.toString() : (payload.amount || '');
-            setAmount(amtStr);
-            setMerchant(payload.merchant || 'UPI Payment');
-            const validCategory = (CATEGORIES.includes(payload.category as any) ? payload.category : 'Food') as ExpenseCategory;
-            setSelectedCategory(validCategory);
-            setVisible(true);
-        });
-        return () => sub.remove();
-    }, []);
+    const processSharedReceiptPayload = useCallback(async (payload: { type?: string; base64?: string; ocrText?: string; text?: string; caption?: string } | null) => {
+        if (!payload || !payload.type) return;
 
-    const parseAndOpenFromUrl = (url: string) => {
+        setVisible(true);
+        setDropdownOpen(false);
+        setManualCategoryOverride(false);
+        setNote('');
+        setScanModeBadge(null);
+
+        if (payload.type === 'text') {
+            const parsed = parseSharedReceiptText(payload.text || '');
+            setAmount(parsed.amount !== null ? parsed.amount.toString() : '');
+            setMerchant(parsed.merchant);
+            setSelectedCategory(parsed.category);
+            setScanModeBadge('offline');
+            if (parsed.isIncomingCredit) {
+                Alert.alert('Incoming Money Detected', 'This looks like money received rather than an expense. You can dismiss or save if needed.');
+            }
+            return;
+        }
+
+        if (payload.type === 'image') {
+            setIsScanningShare(true);
+            try {
+                let aiAllowed = canUseFeature('ai_scan');
+                if (aiAllowed && !isPro) {
+                    const localLimit = await checkDailyScanLimit();
+                    if (!localLimit.allowed) aiAllowed = false;
+                }
+
+                if (aiAllowed && payload.base64) {
+                    try {
+                        const aiResult = await scanUpiReceiptWithGemini(payload.base64);
+                        if (aiResult.error === 'invalid_document') {
+                            setIsScanningShare(false);
+                            setVisible(false);
+                            Alert.alert(
+                                'Not a Payment Receipt',
+                                'The shared image does not look like a PhonePe, GPay, or bank payment receipt.'
+                            );
+                            return;
+                        }
+
+                        await incrementDailyScanCount();
+                        await recordAiScan();
+
+                        const safeMerchant = sanitizeMerchant(aiResult.merchant || 'UPI Payment');
+                        const aiCat = aiResult.category && CATEGORIES.includes(aiResult.category as ExpenseCategory)
+                            ? (aiResult.category as ExpenseCategory)
+                            : detectCategoryFromText(safeMerchant);
+
+                        setAmount(aiResult.amount ? aiResult.amount.toString() : '');
+                        setMerchant(safeMerchant);
+                        setSelectedCategory(aiCat);
+                        setScanModeBadge('ai');
+
+                        if (aiResult.isIncomingCredit) {
+                            Alert.alert('Incoming Money Detected', 'This looks like money received rather than an expense. You can dismiss or save if needed.');
+                        }
+                        return;
+                    } catch (aiErr) {
+                        console.warn('Gemini shared receipt scan failed, falling back to Offline OCR:', aiErr);
+                    }
+                }
+
+                // Fallback or Free-limit reached: Offline ML Kit OCR
+                const combinedText = [payload.ocrText || '', payload.caption || ''].filter(Boolean).join('\n');
+                const offlineParsed = parseSharedReceiptText(combinedText);
+                setAmount(offlineParsed.amount !== null ? offlineParsed.amount.toString() : '');
+                setMerchant(offlineParsed.merchant);
+                setSelectedCategory(offlineParsed.category);
+                setScanModeBadge(aiAllowed ? 'offline' : 'offline_limit');
+
+                if (offlineParsed.isIncomingCredit) {
+                    Alert.alert('Incoming Money Detected', 'This looks like money received rather than an expense. You can dismiss or save if needed.');
+                }
+            } finally {
+                setIsScanningShare(false);
+            }
+        }
+    }, [canUseFeature, isPro, recordAiScan]);
+
+    const parseAndOpenFromUrl = useCallback(async (url: string) => {
         if (!url) return;
 
-        // 1. Quick Save directly from Notification Action button (e.g. [Food], [Shopping], [Cab])
+        // 1. Quick Save from Notification Action button (e.g. [Food], [Shopping], [Cab])
         if (url.includes('upi-quick-save')) {
             try {
                 const parsed = Linking.parse(url);
                 const query = parsed.queryParams || {};
-                const rawAmount = parseFloat((query.amount as string) || '0');
-                const rawMerchant = decodeURIComponent((query.merchant as string) || 'UPI Payment');
-                const rawCategory = ((query.category as string) || 'Other') as ExpenseCategory;
+                const rawAmount = parseFloat(String(query.amount ?? '0'));
+                const rawMerchant = sanitizeMerchant(safeDecodeParam(String(query.merchant ?? 'UPI Payment')));
+                const rawCategoryStr = String(query.category ?? 'Other');
+                const validCategory = (CATEGORIES.includes(rawCategoryStr as ExpenseCategory)
+                    ? rawCategoryStr
+                    : 'Other') as ExpenseCategory;
 
-                if (rawAmount > 0) {
-                    const today = new Date().toISOString().split('T')[0];
+                if (!Number.isFinite(rawAmount) || !validateAmount(rawAmount).valid) {
+                    return;
+                }
+
+                // Verify internal notification token stored in AsyncStorage; otherwise require user review
+                let tokenValid = false;
+                try {
+                    const providedToken = String(query.token ?? '');
+                    if (providedToken) {
+                        const expectedToken = await AsyncStorage.getItem(UPI_QUICK_SAVE_TOKEN_KEY);
+                        tokenValid = Boolean(expectedToken && providedToken === expectedToken);
+                    }
+                } catch {
+                    tokenValid = false;
+                }
+
+                if (tokenValid) {
                     addExpense({
                         amount: rawAmount,
                         description: rawMerchant,
-                        category: rawCategory,
-                        date: today,
+                        category: validCategory,
+                        date: new Date().toISOString(),
                         source: 'auto_upi',
                     });
+                    dismissUpiNotifications();
+                } else {
+                    // Untrusted external deep link: open review modal for explicit confirmation instead of silent save
+                    setAmount(rawAmount.toString());
+                    setMerchant(rawMerchant);
+                    setSelectedCategory(validCategory);
+                    setDropdownOpen(false);
+                    setVisible(true);
                 }
             } catch (err) {
                 console.error('Error handling upi-quick-save:', err);
@@ -107,43 +229,163 @@ export function UpiPaymentReviewModal() {
                 const parsed = Linking.parse(url);
                 const query = parsed.queryParams || {};
 
-                const rawAmount = (query.amount as string) || '';
-                const rawMerchant = (query.merchant as string) || 'UPI Payment';
-                const rawCategory = (query.category as string) || 'Food';
+                const rawAmountNum = parseFloat(String(query.amount ?? ''));
+                const rawAmount = Number.isFinite(rawAmountNum) && validateAmount(rawAmountNum).valid
+                    ? rawAmountNum.toString()
+                    : '';
+                const rawMerchant = sanitizeMerchant(safeDecodeParam(String(query.merchant ?? 'UPI Payment')));
+                const rawCategory = String(query.category ?? 'Food');
 
                 setAmount(rawAmount);
-                setMerchant(decodeURIComponent(rawMerchant));
-                const validCategory = (CATEGORIES.includes(rawCategory as any) ? rawCategory : 'Food') as ExpenseCategory;
+                setMerchant(rawMerchant);
+                setNote('');
+                setManualCategoryOverride(false);
+                setScanModeBadge(null);
+                const validCategory = (CATEGORIES.includes(rawCategory as any) ? rawCategory : detectCategoryFromText(rawMerchant)) as ExpenseCategory;
                 setSelectedCategory(validCategory);
+                setDropdownOpen(false);
                 setVisible(true);
+                dismissUpiNotifications();
             } catch (e) {
                 console.error('Error parsing UPI deep link:', e);
+            }
+        }
+    }, [addExpense, dismissUpiNotifications]);
+
+    // 1. Ensure install-scoped quick-save token exists and listen for deep links & notification taps
+    useEffect(() => {
+        AsyncStorage.getItem(UPI_QUICK_SAVE_TOKEN_KEY)
+            .then(existing => {
+                if (!existing) {
+                    return AsyncStorage.setItem(UPI_QUICK_SAVE_TOKEN_KEY, generateQuickSaveToken());
+                }
+            })
+            .catch(console.error);
+
+        const handleUrl = (event: { url: string }) => {
+            parseAndOpenFromUrl(event.url);
+        };
+
+        // Check if app was cold-launched from tapping the notification
+        Linking.getInitialURL().then(url => {
+            if (url) parseAndOpenFromUrl(url);
+        });
+
+        // Listen for incoming deep links while app is running in background/foreground
+        const subscription = Linking.addEventListener('url', handleUrl);
+
+        // Also handle Expo Notification taps (e.g., Settings "Test Live UPI Notification & Review")
+        let responseSub: Notifications.EventSubscription | null = null;
+        if (Platform.OS !== 'web') {
+            Notifications.getLastNotificationResponseAsync()
+                .then(async response => {
+                    const id = response?.notification?.request?.identifier;
+                    const url = response?.notification?.request?.content?.data?.url;
+                    if (id && typeof url === 'string' && url.includes('upi-')) {
+                        const lastHandled = await AsyncStorage.getItem('last_handled_upi_notif_id');
+                        if (lastHandled !== id) {
+                            await AsyncStorage.setItem('last_handled_upi_notif_id', id);
+                            parseAndOpenFromUrl(url);
+                        }
+                    }
+                })
+                .catch(() => {});
+
+            responseSub = Notifications.addNotificationResponseReceivedListener(async response => {
+                const id = response?.notification?.request?.identifier;
+                const url = response?.notification?.request?.content?.data?.url;
+                if (typeof url === 'string' && url.includes('upi-')) {
+                    if (id) {
+                        await AsyncStorage.setItem('last_handled_upi_notif_id', id).catch(() => {});
+                    }
+                    parseAndOpenFromUrl(url);
+                }
+            });
+        }
+
+        return () => {
+            subscription.remove();
+            responseSub?.remove();
+        };
+    }, [parseAndOpenFromUrl]);
+
+    // 1b. Listen for Android Share Sheet receipts (PhonePe / GPay / Paytm -> Share Receipt)
+    useEffect(() => {
+        if (Platform.OS !== 'android') return;
+
+        const shareModule = NativeModules?.ShareReceiptModule;
+        if (shareModule && typeof shareModule.getInitialSharedReceipt === 'function') {
+            shareModule.getInitialSharedReceipt()
+                .then((payload: any) => {
+                    if (payload) processSharedReceiptPayload(payload);
+                })
+                .catch((err: any) => console.warn('getInitialSharedReceipt failed:', err));
+        }
+
+        const shareSub = DeviceEventEmitter.addListener('ON_SHARED_RECEIPT', (payload: any) => {
+            if (payload) processSharedReceiptPayload(payload);
+        });
+
+        return () => shareSub.remove();
+    }, [processSharedReceiptPayload]);
+
+    // 2. Listen for in-app events (e.g. from Settings test buttons)
+    useEffect(() => {
+        const sub = DeviceEventEmitter.addListener(UPI_REVIEW_EVENT, (payload: UpiReviewPayload) => {
+            if (!payload) return;
+            const amtStr = typeof payload.amount === 'number' ? payload.amount.toString() : (payload.amount || '');
+            setAmount(amtStr);
+            setMerchant(payload.merchant || 'UPI Payment');
+            setNote('');
+            setManualCategoryOverride(false);
+            setScanModeBadge(null);
+            const validCategory = (CATEGORIES.includes(payload.category as any) ? payload.category : detectCategoryFromText(payload.merchant || '')) as ExpenseCategory;
+            setSelectedCategory(validCategory);
+            setDropdownOpen(false);
+            setVisible(true);
+        });
+        return () => sub.remove();
+    }, []);
+
+    const handleNoteChange = (text: string) => {
+        setNote(text);
+        if (!manualCategoryOverride && text.trim()) {
+            const inferred = detectCategoryFromText(text);
+            if (inferred !== 'Other') {
+                setSelectedCategory(inferred);
             }
         }
     };
 
     const handleSave = () => {
         const numAmount = parseFloat(amount);
-        if (isNaN(numAmount) || numAmount <= 0) {
+        if (!Number.isFinite(numAmount) || !validateAmount(numAmount).valid) {
             return;
         }
 
-        const trimmedMerchant = merchant.trim() || 'UPI Payment';
-        const today = new Date().toISOString().split('T')[0];
+        const trimmedMerchant = sanitizeMerchant(merchant);
+        const trimmedNote = note.trim();
 
         addExpense({
             amount: numAmount,
             description: trimmedMerchant,
             category: selectedCategory,
-            date: today,
+            date: new Date().toISOString(),
+            ...(trimmedNote ? { note: trimmedNote } : {}),
             source: 'auto_upi',
         });
 
+        setDropdownOpen(false);
+        setNote('');
         setVisible(false);
+        dismissUpiNotifications();
     };
 
     const handleDismiss = () => {
+        setDropdownOpen(false);
+        setNote('');
         setVisible(false);
+        dismissUpiNotifications();
     };
 
     const styles = createStyles(colors, isDarkMode);
@@ -167,8 +409,8 @@ export function UpiPaymentReviewModal() {
                                 <Zap size={18} color="#F59E0B" />
                             </View>
                             <View>
-                                <Text style={styles.headerTitle}>Payment Detected</Text>
-                                <Text style={styles.headerSubtitle}>Auto-captured from UPI • Review & Save</Text>
+                                <Text style={styles.headerTitle}>Shared Payment Receipt</Text>
+                                <Text style={styles.headerSubtitle}>Review amount, category & add a note</Text>
                             </View>
                         </View>
                         <TouchableOpacity onPress={handleDismiss} style={styles.closeButton}>
@@ -176,6 +418,40 @@ export function UpiPaymentReviewModal() {
                         </TouchableOpacity>
                     </View>
 
+                    {scanModeBadge && !isScanningShare && (
+                        <View style={styles.scanBadgeRow}>
+                            <View style={[styles.scanBadge, { backgroundColor: scanModeBadge === 'ai' ? colors.primary + '15' : '#F59E0B18' }]}>
+                                <Sparkles size={12} color={scanModeBadge === 'ai' ? colors.primary : '#D97706'} />
+                                <Text style={[styles.scanBadgeText, { color: scanModeBadge === 'ai' ? colors.primary : '#D97706' }]}>
+                                    {scanModeBadge === 'ai'
+                                        ? 'Extracted with Gemini AI'
+                                        : scanModeBadge === 'offline_limit'
+                                            ? 'Offline OCR (3 free AI scans used today)'
+                                            : 'Extracted with Offline OCR'}
+                                </Text>
+                            </View>
+                            {scanModeBadge === 'offline_limit' && (
+                                <TouchableOpacity
+                                    onPress={() => {
+                                        setVisible(false);
+                                        openPaywall('ocr_limit');
+                                    }}
+                                >
+                                    <Text style={[styles.upgradeLink, { color: colors.primary }]}>Upgrade</Text>
+                                </TouchableOpacity>
+                            )}
+                        </View>
+                    )}
+
+                    {isScanningShare ? (
+                        <View style={styles.scanningBox}>
+                            <ActivityIndicator size="large" color={colors.primary} />
+                            <Text style={[styles.scanningLabel, { color: colors.textSecondary }]}>
+                                Reading receipt amount & merchant...
+                            </Text>
+                        </View>
+                    ) : (
+                        <>
                     {/* Amount Input */}
                     <View style={styles.fieldSection}>
                         <Text style={styles.fieldLabel}>Amount</Text>
@@ -208,52 +484,89 @@ export function UpiPaymentReviewModal() {
                         </View>
                     </View>
 
-                    {/* Category Selector */}
+                    {/* Optional Note / Category Hint */}
+                    <View style={styles.fieldSection}>
+                        <Text style={styles.fieldLabel}>Add Note / Message (Optional)</Text>
+                        <View style={styles.inputWrapper}>
+                            <TextInput
+                                style={styles.textInput}
+                                value={note}
+                                onChangeText={handleNoteChange}
+                                placeholder="e.g., transport, tea with friends, groceries"
+                                placeholderTextColor={colors.textSecondary}
+                                selectionColor={colors.primary}
+                            />
+                        </View>
+                    </View>
+
+                    {/* Category Dropdown Selector */}
                     <View style={styles.fieldSection}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}>
                             <Tag size={13} color={colors.textSecondary} />
                             <Text style={styles.fieldLabelInline}>Category</Text>
                         </View>
-                        <ScrollView
-                            horizontal
-                            showsHorizontalScrollIndicator={false}
-                            contentContainerStyle={styles.categoryScroll}
+
+                        <TouchableOpacity
+                            style={styles.dropdownTrigger}
+                            onPress={() => setDropdownOpen(prev => !prev)}
+                            activeOpacity={0.75}
                         >
-                            {CATEGORIES.map((cat) => {
-                                const isSelected = selectedCategory === cat;
-                                const catColor = CATEGORY_COLORS[cat] || colors.primary;
-                                return (
-                                    <TouchableOpacity
-                                        key={cat}
-                                        onPress={() => setSelectedCategory(cat as ExpenseCategory)}
-                                        style={[
-                                            styles.categoryChip,
-                                            isSelected && {
-                                                backgroundColor: catColor + '20',
-                                                borderColor: catColor,
-                                                borderWidth: 1.5,
-                                            },
-                                        ]}
-                                        activeOpacity={0.7}
-                                    >
-                                        <View
+                            <View style={styles.dropdownSelectedLeft}>
+                                <View
+                                    style={[
+                                        styles.categoryDot,
+                                        { backgroundColor: CATEGORY_COLORS[selectedCategory] || colors.primary },
+                                    ]}
+                                />
+                                <Text style={styles.dropdownSelectedText}>{selectedCategory}</Text>
+                            </View>
+                            {dropdownOpen ? (
+                                <ChevronUp size={18} color={colors.textSecondary} />
+                            ) : (
+                                <ChevronDown size={18} color={colors.textSecondary} />
+                            )}
+                        </TouchableOpacity>
+
+                        {dropdownOpen && (
+                            <ScrollView
+                                style={styles.dropdownMenu}
+                                nestedScrollEnabled={true}
+                                showsVerticalScrollIndicator={true}
+                            >
+                                {CATEGORIES.map((cat) => {
+                                    const isSelected = selectedCategory === cat;
+                                    const catColor = CATEGORY_COLORS[cat] || colors.primary;
+                                    return (
+                                        <TouchableOpacity
+                                            key={cat}
+                                            onPress={() => {
+                                                setSelectedCategory(cat as ExpenseCategory);
+                                                setManualCategoryOverride(true);
+                                                setDropdownOpen(false);
+                                            }}
                                             style={[
-                                                styles.categoryDot,
-                                                { backgroundColor: catColor },
+                                                styles.dropdownOption,
+                                                isSelected && { backgroundColor: catColor + '15' },
                                             ]}
-                                        />
-                                        <Text
-                                            style={[
-                                                styles.categoryChipText,
-                                                isSelected && { color: catColor, fontWeight: '700' },
-                                            ]}
+                                            activeOpacity={0.7}
                                         >
-                                            {cat}
-                                        </Text>
-                                    </TouchableOpacity>
-                                );
-                            })}
-                        </ScrollView>
+                                            <View style={styles.dropdownSelectedLeft}>
+                                                <View style={[styles.categoryDot, { backgroundColor: catColor }]} />
+                                                <Text
+                                                    style={[
+                                                        styles.dropdownOptionText,
+                                                        isSelected && { color: catColor, fontWeight: '700' },
+                                                    ]}
+                                                >
+                                                    {cat}
+                                                </Text>
+                                            </View>
+                                            {isSelected && <Check size={16} color={catColor} />}
+                                        </TouchableOpacity>
+                                    );
+                                })}
+                            </ScrollView>
+                        )}
                     </View>
 
                     {/* Action Buttons */}
@@ -284,6 +597,8 @@ export function UpiPaymentReviewModal() {
                             <Text style={styles.saveButtonText}>Save Expense</Text>
                         </TouchableOpacity>
                     </View>
+                        </>
+                    )}
                 </View>
             </KeyboardAvoidingView>
         </Modal>
@@ -342,6 +657,38 @@ const createStyles = (colors: any, isDarkMode: boolean) =>
         closeButton: {
             padding: 6,
         },
+        scanBadgeRow: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            marginBottom: 12,
+        },
+        scanBadge: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 6,
+            paddingHorizontal: 10,
+            paddingVertical: 5,
+            borderRadius: 10,
+        },
+        scanBadgeText: {
+            fontSize: 11,
+            fontWeight: '600',
+        },
+        upgradeLink: {
+            fontSize: 12,
+            fontWeight: '700',
+        },
+        scanningBox: {
+            paddingVertical: 40,
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 12,
+        },
+        scanningLabel: {
+            fontSize: 14,
+            fontWeight: '500',
+        },
         fieldSection: {
             marginBottom: 16,
         },
@@ -397,30 +744,54 @@ const createStyles = (colors: any, isDarkMode: boolean) =>
             color: colors.text,
             padding: 0,
         },
-        categoryScroll: {
-            gap: 8,
-            paddingVertical: 4,
+        categoryDot: {
+            width: 10,
+            height: 10,
+            borderRadius: 5,
         },
-        categoryChip: {
+        dropdownTrigger: {
             flexDirection: 'row',
             alignItems: 'center',
-            gap: 6,
-            paddingHorizontal: 12,
-            paddingVertical: 8,
-            borderRadius: 12,
+            justifyContent: 'space-between',
             backgroundColor: colors.background,
+            borderRadius: 14,
             borderWidth: 1,
             borderColor: colors.border,
+            paddingHorizontal: 16,
+            paddingVertical: 12,
         },
-        categoryDot: {
-            width: 8,
-            height: 8,
-            borderRadius: 4,
+        dropdownSelectedLeft: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 10,
         },
-        categoryChipText: {
-            fontSize: 13,
+        dropdownSelectedText: {
+            fontSize: 15,
+            fontWeight: '600',
             color: colors.text,
+        },
+        dropdownMenu: {
+            marginTop: 6,
+            maxHeight: 200,
+            backgroundColor: colors.background,
+            borderRadius: 14,
+            borderWidth: 1,
+            borderColor: colors.border,
+            overflow: 'hidden',
+        },
+        dropdownOption: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingHorizontal: 16,
+            paddingVertical: 11,
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderBottomColor: colors.border,
+        },
+        dropdownOptionText: {
+            fontSize: 14,
             fontWeight: '500',
+            color: colors.text,
         },
         buttonRow: {
             flexDirection: 'row',

@@ -45,9 +45,13 @@ export default function FeedbackModal({ visible, onClose }: FeedbackModalProps) 
             let success = false;
             if (PROXY_URL) {
                 try {
+                    const appSecret = process.env.EXPO_PUBLIC_APP_SECRET;
                     const response = await fetch(PROXY_URL, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: {
+                            'Content-Type': 'application/json',
+                            ...(appSecret ? { 'x-app-secret': appSecret } : {}),
+                        },
                         body: JSON.stringify(feedbackData)
                     });
                     if (response.ok) success = true;

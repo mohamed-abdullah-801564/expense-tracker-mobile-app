@@ -1,12 +1,14 @@
 import createContextHook from '@nkzw/create-context-hook';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { AppState } from 'react-native';
 import { Expense, ExpenseCategory, CategoryStats, Budget, BudgetTransaction, DashboardMode } from '@/types/expense';
 import { CATEGORIES } from '@/constants/categories';
 import { useTheme } from '@/hooks/theme-store';
 
 const STORAGE_KEY = 'expenses';
+const PENDING_UPI_STORAGE_KEY = 'pending_upi_expenses';
 const BUDGET_STORAGE_KEY = 'budget';
 const BUDGET_HISTORY_STORAGE_KEY = 'budget_history';
 const BACKUP_STORAGE_KEY = 'expense_backup';
@@ -113,15 +115,64 @@ const StorageUtils = {
 
     async importData(data: any) {
         try {
-            if (data.expenses) {
-                await this.safeSet(STORAGE_KEY, data.expenses);
+            if (!data || typeof data !== 'object' || Array.isArray(data)) {
+                return false;
             }
-            if (data.budget) {
-                await this.safeSet(BUDGET_STORAGE_KEY, data.budget);
+
+            if (data.expenses !== undefined) {
+                if (!Array.isArray(data.expenses)) return false;
+                const sanitizedExpenses = data.expenses
+                    .filter((item: any) => item && typeof item === 'object')
+                    .map((item: any, idx: number) => {
+                        const amount = Number(item.amount);
+                        if (!Number.isFinite(amount) || amount <= 0) return null;
+                        const parsedDate = item.date ? new Date(item.date) : new Date();
+                        const safeDate = isNaN(parsedDate.getTime()) ? new Date().toISOString() : parsedDate.toISOString();
+                        const category = CATEGORIES.includes(item.category) ? item.category : 'Other';
+                        return {
+                            ...item,
+                            id: typeof item.id === 'string' && item.id.trim() ? item.id : `restored-${Date.now()}-${idx}`,
+                            amount,
+                            description: typeof item.description === 'string' && item.description.trim() ? item.description.trim() : 'Expense',
+                            category,
+                            date: safeDate,
+                            createdAt: typeof item.createdAt === 'string' ? item.createdAt : safeDate,
+                        };
+                    })
+                    .filter(Boolean);
+                await this.safeSet(STORAGE_KEY, sanitizedExpenses);
+                data.expenses = sanitizedExpenses;
             }
-            if (data.budgetHistory) {
-                await this.safeSet(BUDGET_HISTORY_STORAGE_KEY, data.budgetHistory);
+
+            if (data.budget !== undefined) {
+                if (data.budget === null) {
+                    await AsyncStorage.removeItem(BUDGET_STORAGE_KEY);
+                } else if (typeof data.budget === 'object') {
+                    const bAmt = Number(data.budget.amount);
+                    const bDays = Number(data.budget.days);
+                    const sDate = new Date(data.budget.startDate);
+                    const eDate = new Date(data.budget.endDate);
+                    if (
+                        Number.isFinite(bAmt) && bAmt >= 0 &&
+                        Number.isFinite(bDays) && bDays > 0 &&
+                        !isNaN(sDate.getTime()) && !isNaN(eDate.getTime())
+                    ) {
+                        await this.safeSet(BUDGET_STORAGE_KEY, data.budget);
+                    } else {
+                        return false;
+                    }
+                } else {
+                    return false;
+                }
             }
+
+            if (data.budgetHistory !== undefined) {
+                if (!Array.isArray(data.budgetHistory)) return false;
+                const sanitizedHistory = data.budgetHistory.filter((item: any) => item && typeof item === 'object');
+                await this.safeSet(BUDGET_HISTORY_STORAGE_KEY, sanitizedHistory);
+                data.budgetHistory = sanitizedHistory;
+            }
+
             return true;
         } catch (error) {
             console.error('Failed to import data:', error);
@@ -293,26 +344,36 @@ function useCreateExpenseContext() {
     type ExpenseInput = Omit<Expense, 'id' | 'createdAt'> & { id?: string; createdAt?: string };
     const addExpense = useCallback((expenseOrExpenses: ExpenseInput | ExpenseInput[]) => {
         const itemsToAdd = Array.isArray(expenseOrExpenses) ? expenseOrExpenses : [expenseOrExpenses];
+        if (itemsToAdd.length === 0) return;
         
         setExpenses(prev => {
             const now = Date.now();
             const isoNow = new Date().toISOString();
-            const newExpenses: Expense[] = itemsToAdd.map((item, index) => {
-                let validDate = item.date;
-                if (!validDate) {
-                    validDate = isoNow;
-                } else {
-                    const parsed = new Date(validDate);
-                    validDate = isNaN(parsed.getTime()) ? isoNow : parsed.toISOString();
-                }
+            const existingIds = new Set(prev.map(e => e.id));
+            const newExpenses: Expense[] = itemsToAdd
+                .map((item, index) => {
+                    let validDate = item.date;
+                    if (!validDate) {
+                        validDate = isoNow;
+                    } else {
+                        const parsed = new Date(validDate);
+                        validDate = isNaN(parsed.getTime()) ? isoNow : parsed.toISOString();
+                    }
 
-                return {
-                    ...item,
-                    id: (item as any).id || `${now}-${Math.floor(Math.random() * 100000000)}-${index}`,
-                    date: validDate,
-                    createdAt: (item as any).createdAt || isoNow,
-                };
-            });
+                    const id = (item as any).id || `${now}-${Math.floor(Math.random() * 100000000)}-${index}`;
+                    if (existingIds.has(id)) return null;
+                    existingIds.add(id);
+
+                    return {
+                        ...item,
+                        id,
+                        date: validDate,
+                        createdAt: (item as any).createdAt || isoNow,
+                    };
+                })
+                .filter(Boolean) as Expense[];
+
+            if (newExpenses.length === 0) return prev;
             const updated = [...newExpenses, ...prev];
             saveExpenses(updated);
             return updated;
@@ -328,13 +389,62 @@ function useCreateExpenseContext() {
         });
     }, [saveExpenses]);
 
+    // Sync any expenses saved silently in the background via Android notification Quick Save
+    const isDrainingPendingRef = useRef(false);
+    const drainPendingUpiExpenses = useCallback(async () => {
+        if (isDrainingPendingRef.current) return;
+        isDrainingPendingRef.current = true;
+        try {
+            const raw = await AsyncStorage.getItem(PENDING_UPI_STORAGE_KEY);
+            if (!raw) return;
+            await AsyncStorage.removeItem(PENDING_UPI_STORAGE_KEY);
+            const parsed = JSON.parse(raw);
+            if (!Array.isArray(parsed) || parsed.length === 0) return;
+            const validItems: ExpenseInput[] = parsed
+                .filter((item: any) => item && typeof item === 'object' && Number.isFinite(Number(item.amount)) && Number(item.amount) > 0)
+                .map((item: any) => ({
+                    id: typeof item.id === 'string' ? item.id : undefined,
+                    amount: Number(item.amount),
+                    description: typeof item.description === 'string' && item.description.trim() ? item.description.trim() : 'UPI Payment',
+                    category: (CATEGORIES.includes(item.category) ? item.category : 'Other') as ExpenseCategory,
+                    date: typeof item.date === 'string' ? item.date : new Date().toISOString(),
+                    createdAt: typeof item.createdAt === 'string' ? item.createdAt : undefined,
+                    source: 'auto_upi' as const,
+                }));
+            if (validItems.length > 0) {
+                addExpense(validItems);
+            }
+        } catch (err) {
+            console.error('Failed to sync background UPI expenses:', err);
+        } finally {
+            isDrainingPendingRef.current = false;
+        }
+    }, [addExpense]);
+
+    useEffect(() => {
+        if (!expensesQuery.isLoading) {
+            drainPendingUpiExpenses();
+        }
+    }, [expensesQuery.isLoading, drainPendingUpiExpenses]);
+
+    useEffect(() => {
+        const sub = AppState.addEventListener('change', (state) => {
+            if (state === 'active') {
+                drainPendingUpiExpenses();
+            }
+        });
+        return () => sub.remove();
+    }, [drainPendingUpiExpenses]);
+
     const deleteExpense = useCallback((id: string) => {
-        const updated = expenses.map(e =>
-            e.id === id ? { ...e, isDeleted: true } : e
-        );
-        setExpenses(updated);
-        saveExpenses(updated);
-    }, [expenses, saveExpenses]);
+        setExpenses(prev => {
+            const updated = prev.map(e =>
+                e.id === id ? { ...e, isDeleted: true } : e
+            );
+            saveExpenses(updated);
+            return updated;
+        });
+    }, [saveExpenses]);
 
     const clearAllExpenses = useCallback(() => {
         setExpenses([]);
@@ -527,11 +637,13 @@ function useCreateExpenseContext() {
 
         const now = new Date();
         const budgetEnd = new Date(budget.endDate);
+        if (isNaN(budgetEnd.getTime())) return;
 
         if (now > budgetEnd) {
+            const safeDays = budget.days && budget.days > 0 ? budget.days : 30;
             const newStart = new Date();
             const newEnd = new Date();
-            newEnd.setDate(newStart.getDate() + (budget.days || 30));
+            newEnd.setDate(newStart.getDate() + safeDays);
 
             const base = budget.baseAmount ?? budget.amount;
             let newAmount = base;
@@ -645,8 +757,8 @@ export function useMonthlyExpenses() {
 
     return useMemo(() => {
         const now = new Date();
-        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-        const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+        const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
 
         return allExpenses.filter(expense => {
             if (expense.isDeleted) return false;

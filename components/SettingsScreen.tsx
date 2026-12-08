@@ -15,7 +15,6 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
-import * as Notifications from 'expo-notifications';
 import {
     Moon,
     Sun,
@@ -43,7 +42,6 @@ import * as DocumentPicker from 'expo-document-picker';
 import { useTheme } from '@/hooks/theme-store';
 import { useNotifications } from '@/hooks/notification-store';
 import { useExpenses } from '@/hooks/expense-store';
-import { useAutoTracking } from '@/hooks/use-auto-tracking';
 import { useSubscription } from '@/hooks/subscription-store';
 import { ExpenseCategory } from '@/types/expense';
 import HowItWorksScreen from '@/components/HowItWorksScreen';
@@ -84,11 +82,6 @@ export default function SettingsScreen() {
         dashboardMode,
         setDashboardMode
     } = useExpenses();
-    const {
-        isAutoTrackingEnabled,
-        setAutoTrackingEnabled,
-        processNotification
-    } = useAutoTracking();
     const {
         isPro,
         plan,
@@ -291,16 +284,26 @@ export default function SettingsScreen() {
     const styles = createStyles(colors);
 
     const handleAddBill = () => {
-        if (!billForm.name || !billForm.amount || !billForm.dueDate) {
+        const parsedAmount = parseFloat(billForm.amount);
+        if (!billForm.name.trim() || !billForm.dueDate.trim()) {
             Alert.alert('Error', 'Please fill in all required fields');
+            return;
+        }
+        if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+            Alert.alert('Invalid Amount', 'Please enter a valid bill amount greater than zero.');
+            return;
+        }
+        const parsedDueDate = new Date(billForm.dueDate.trim());
+        if (isNaN(parsedDueDate.getTime())) {
+            Alert.alert('Invalid Date', 'Please enter a valid due date (e.g., YYYY-MM-DD).');
             return;
         }
 
         addRecurringBill({
-            name: billForm.name,
-            amount: parseFloat(billForm.amount),
+            name: billForm.name.trim(),
+            amount: parsedAmount,
             category: billForm.category,
-            dueDate: billForm.dueDate,
+            dueDate: billForm.dueDate.trim(),
             frequency: billForm.frequency,
             isActive: true,
         });
@@ -326,83 +329,64 @@ export default function SettingsScreen() {
         );
     };
 
+    const escapeCsvCell = (raw: string): string => {
+        const str = String(raw ?? '');
+        // Neutralize spreadsheet formula injection prefixes (=, +, -, @, tab, CR)
+        const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+        return `"${safe.replace(/"/g, '""')}"`;
+    };
+
+    const buildCsvReport = (expensesList: any[]): string => {
+        let report = 'Description,Amount,Date,Category\n';
+        const sortedExpenses = [...expensesList].sort((a, b) =>
+            new Date(b.date).getTime() - new Date(a.date).getTime()
+        );
+
+        sortedExpenses.forEach((item: any) => {
+            if (item.isDeleted) return;
+            const dateObj = new Date(item.date);
+            const formattedDate = isNaN(dateObj.getTime())
+                ? ''
+                : `${dateObj.getDate().toString().padStart(2, '0')}/${(dateObj.getMonth() + 1).toString().padStart(2, '0')}/${dateObj.getFullYear()}`;
+            const amt = Number.isFinite(Number(item.amount)) ? Number(item.amount).toFixed(2) : '0.00';
+            report += `${escapeCsvCell(item.description || 'Expense')},${amt},${formattedDate},${escapeCsvCell(item.category || 'Other')}\n`;
+        });
+        return report;
+    };
+
     const handleExportData = async () => {
-        if (Platform.OS === 'web') {
-            setIsExporting(true);
-            try {
-                const data = await exportAllData();
-                if (data && data.expenses && Array.isArray(data.expenses)) {
-                    let report = "Description,Amount,Date,Category\n";
-
-                    // Sort expenses by date (newest first)
-                    const sortedExpenses = [...data.expenses].sort((a, b) =>
-                        new Date(b.date).getTime() - new Date(a.date).getTime()
-                    );
-
-                    sortedExpenses.forEach((item: any) => {
-                        if (item.isDeleted) return;
-                        const dateObj = new Date(item.date);
-                        const formattedDate = `${dateObj.getDate().toString().padStart(2, '0')}/${(dateObj.getMonth() + 1).toString().padStart(2, '0')}/${dateObj.getFullYear()}`;
-                        const escapedDescription = `"${item.description.replace(/"/g, '""')}"`;
-
-                        report += `${escapedDescription},${item.amount.toFixed(2)},${formattedDate},${item.category}\n`;
-                    });
-
-                    // Web download fallback
-                    const blob = new Blob([report], { type: 'text/csv;charset=utf-8' });
-                    const url = URL.createObjectURL(blob);
-                    const link = document.createElement('a');
-                    link.href = url;
-                    link.download = 'expenses_export.csv';
-                    document.body.appendChild(link);
-                    link.click();
-                    document.body.removeChild(link);
-                    URL.revokeObjectURL(url);
-
-                    Alert.alert('Success', 'Expense report downloaded successfully!');
-                } else {
-                    Alert.alert('Export Failed', 'No data to export.');
-                }
-            } catch (error) {
-                console.error('Export error:', error);
-                Alert.alert('Export Failed', 'An error occurred while exporting data.');
-            } finally {
-                setIsExporting(false);
-            }
-            return;
-        }
-
         setIsExporting(true);
         try {
             const data = await exportAllData();
-            if (data && data.expenses && Array.isArray(data.expenses)) {
-                let report = "Description,Amount,Date,Category\n";
-
-                // Sort expenses by date (newest first)
-                const sortedExpenses = [...data.expenses].sort((a, b) =>
-                    new Date(b.date).getTime() - new Date(a.date).getTime()
-                );
-
-                sortedExpenses.forEach((item: any) => {
-                    if (item.isDeleted) return;
-                    const dateObj = new Date(item.date);
-                    const formattedDate = `${dateObj.getDate().toString().padStart(2, '0')}/${(dateObj.getMonth() + 1).toString().padStart(2, '0')}/${dateObj.getFullYear()}`;
-                    const escapedDescription = `"${item.description.replace(/"/g, '""')}"`;
-
-                    report += `${escapedDescription},${item.amount.toFixed(2)},${formattedDate},${item.category}\n`;
-                });
-
-                const fileUri = FileSystem.documentDirectory + 'expenses_export.csv';
-
-                await FileSystem.writeAsStringAsync(fileUri, report);
-
-                if (await Sharing.isAvailableAsync()) {
-                    await Sharing.shareAsync(fileUri);
-                } else {
-                    Alert.alert('Sharing Unavailable', 'Sharing is not available on this device');
-                }
-            } else {
+            if (!data || !data.expenses || !Array.isArray(data.expenses)) {
                 Alert.alert('Export Failed', 'No data to export.');
+                return;
+            }
+
+            const report = buildCsvReport(data.expenses);
+
+            if (Platform.OS === 'web') {
+                const blob = new Blob([report], { type: 'text/csv;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = 'expenses_export.csv';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                URL.revokeObjectURL(url);
+
+                Alert.alert('Success', 'Expense report downloaded successfully!');
+                return;
+            }
+
+            const fileUri = FileSystem.documentDirectory + 'expenses_export.csv';
+            await FileSystem.writeAsStringAsync(fileUri, report);
+
+            if (await Sharing.isAvailableAsync()) {
+                await Sharing.shareAsync(fileUri);
+            } else {
+                Alert.alert('Sharing Unavailable', 'Sharing is not available on this device');
             }
         } catch (error) {
             console.error('Export error:', error);
@@ -814,138 +798,75 @@ export default function SettingsScreen() {
                 <View style={styles.section}>
                     <View style={[styles.sectionHeader, { alignItems: 'center', marginBottom: 12 }]}>
                         <Text style={[styles.sectionTitle, { marginBottom: 0, flex: 1, marginRight: 8 }]} numberOfLines={1}>
-                            Auto-Tracking (UPI)
+                            Share Receipt (GPay / PhonePe)
                         </Text>
-                        {!isPro && !trialActive && (
-                            <TouchableOpacity
-                                style={[styles.proTrialBadge, { backgroundColor: colors.primary + '18' }]}
-                                onPress={() => openPaywall('auto_upi')}
-                                activeOpacity={0.7}
-                            >
-                                <Sparkles size={12} color={colors.primary} />
-                                <Text style={[styles.proTrialBadgeText, { color: colors.primary }]}>
-                                    7-DAY TRIAL
+                        {isPro ? (
+                            <View style={[styles.proTrialBadge, { backgroundColor: '#10B98118' }]}>
+                                <Text style={[styles.proTrialBadgeText, { color: '#10B981' }]}>
+                                    PRO AI
                                 </Text>
-                            </TouchableOpacity>
-                        )}
-                        {trialActive && (
+                            </View>
+                        ) : trialActive ? (
                             <View style={[styles.proTrialBadge, { backgroundColor: colors.primary + '18' }]}>
                                 <Text style={[styles.proTrialBadgeText, { color: colors.primary }]}>
                                     TRIAL: {trialDaysRemaining}D
                                 </Text>
                             </View>
-                        )}
-                        {isPro && (
-                            <View style={[styles.proTrialBadge, { backgroundColor: '#10B98118' }]}>
-                                <Text style={[styles.proTrialBadgeText, { color: '#10B981' }]}>
-                                    PRO
-                                </Text>
-                            </View>
-                        )}
-                    </View>
-
-                    <View style={[styles.settingItem, { borderBottomWidth: 0, paddingBottom: 6 }]}>
-                        <View style={[styles.settingLeft, { flex: 1, paddingRight: 12 }]}>
-                            <Smartphone size={20} color={colors.text} />
-                            <View style={{ flex: 1 }}>
-                                <Text style={styles.settingLabel}>Track UPI & Bank Alerts</Text>
-                                <Text style={{ fontSize: 13, color: colors.textSecondary, marginTop: 2, lineHeight: 18 }}>
-                                    Auto-records expenses from Google Pay, PhonePe, Paytm, CRED and Banks on-device.
-                                </Text>
-                            </View>
-                        </View>
-                        <Switch
-                            value={isAutoTrackingEnabled}
-                            onValueChange={(val) => {
-                                if (val && !canUseFeature('auto_upi')) {
-                                    openPaywall('auto_upi');
-                                    return;
-                                }
-                                setAutoTrackingEnabled(val);
-                            }}
-                            trackColor={{ false: colors.border, true: colors.primary }}
-                            thumbColor={colors.surface}
-                        />
-                    </View>
-
-                    {isAutoTrackingEnabled && (
-                        <View style={{ gap: 8, marginTop: 4 }}>
-                            {Platform.OS === 'android' && (
-                                <TouchableOpacity
-                                    style={[styles.testTrackingButton, { borderColor: '#F59E0B', backgroundColor: '#FEF3C720' }]}
-                                    onPress={async () => {
-                                        try {
-                                            await Linking.sendIntent('android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS');
-                                        } catch {
-                                            await Linking.openSettings();
-                                        }
-                                    }}
-                                >
-                                    <Sliders size={16} color="#D97706" />
-                                    <Text style={[styles.testTrackingText, { color: '#D97706', fontWeight: '700' }]}>
-                                        Open Android "Notification Access" Settings
-                                    </Text>
-                                </TouchableOpacity>
-                            )}
-
+                        ) : (
                             <TouchableOpacity
-                                style={[styles.testTrackingButton, { borderColor: colors.border }]}
-                                onPress={() => {
-                                    const fireTest = async (amount: number, merchant: string, category: string) => {
-                                        if (Platform.OS !== 'web') {
-                                            try {
-                                                await Notifications.scheduleNotificationAsync({
-                                                    content: {
-                                                        title: `💸 Payment Detected: ₹${amount}`,
-                                                        body: `Paid to ${merchant} • Select category or tap to edit`,
-                                                        data: {
-                                                            url: `expensetracker://upi-detected?amount=${amount}&merchant=${encodeURIComponent(merchant)}&category=${encodeURIComponent(category)}`
-                                                        },
-                                                        sound: 'default',
-                                                        priority: Notifications.AndroidNotificationPriority.MAX,
-                                                    },
-                                                    trigger: null,
-                                                });
-                                            } catch (err) {
-                                                console.log('Error scheduling test notification:', err);
-                                            }
-                                        }
-
-                                        triggerUpiReview({
-                                            amount,
-                                            merchant,
-                                            category,
-                                        });
-                                    };
-
-                                    Alert.alert(
-                                        'Test Auto-Tracking',
-                                        'Send a live heads-up notification and review card:',
-                                        [
-                                            {
-                                                text: 'GPay ₹450 (Swiggy)',
-                                                onPress: () => fireTest(450, 'Swiggy', 'Food')
-                                            },
-                                            {
-                                                text: 'PhonePe ₹120 (Chai)',
-                                                onPress: () => fireTest(120, 'Chai Point', 'Food')
-                                            },
-                                            {
-                                                text: 'PhonePe ₹500 (Friend)',
-                                                onPress: () => fireTest(500, 'Ramesh', 'Other')
-                                            },
-                                            { text: 'Cancel', style: 'cancel' }
-                                        ]
-                                    );
-                                }}
+                                style={[styles.proTrialBadge, { backgroundColor: colors.primary + '18' }]}
+                                onPress={() => openPaywall('ocr_limit')}
+                                activeOpacity={0.7}
                             >
-                                <Zap size={16} color={colors.primary} />
-                                <Text style={[styles.testTrackingText, { color: colors.primary }]}>
-                                    Test Live UPI Notification & Review
+                                <Sparkles size={12} color={colors.primary} />
+                                <Text style={[styles.proTrialBadgeText, { color: colors.primary }]}>
+                                    3 AI/DAY + OFFLINE
                                 </Text>
                             </TouchableOpacity>
+                        )}
+                    </View>
+
+                    <View style={[styles.settingItem, { borderBottomWidth: 0, paddingBottom: 10 }]}>
+                        <View style={[styles.settingLeft, { flex: 1 }]}>
+                            <Smartphone size={20} color={colors.text} />
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.settingLabel}>Track UPI via Share Sheet</Text>
+                                <Text style={{ fontSize: 13, color: colors.textSecondary, marginTop: 2, lineHeight: 18 }}>
+                                    After paying on PhonePe, Google Pay, or Paytm, tap "Share Receipt" and choose Expense Tracker. Uses Gemini AI (3 free/day, unlimited Pro) with automatic Offline OCR fallback.
+                                </Text>
+                            </View>
                         </View>
-                    )}
+                    </View>
+
+                    <TouchableOpacity
+                        style={[styles.testTrackingButton, { borderColor: colors.border }]}
+                        onPress={() => {
+                            Alert.alert(
+                                'Test Shared Receipt Review',
+                                'Preview how shared receipts open with Category Dropdown & Note:',
+                                [
+                                    {
+                                        text: 'Village Super Market ₹450',
+                                        onPress: () => triggerUpiReview({ amount: 450, merchant: 'Village Super Market', category: 'Shopping' })
+                                    },
+                                    {
+                                        text: 'Tea Shop ₹80',
+                                        onPress: () => triggerUpiReview({ amount: 80, merchant: 'Tea Shop', category: 'Snacks' })
+                                    },
+                                    {
+                                        text: 'Ramesh ₹500',
+                                        onPress: () => triggerUpiReview({ amount: 500, merchant: 'Ramesh', category: 'Other' })
+                                    },
+                                    { text: 'Cancel', style: 'cancel' }
+                                ]
+                            );
+                        }}
+                    >
+                        <Zap size={16} color={colors.primary} />
+                        <Text style={[styles.testTrackingText, { color: colors.primary }]}>
+                            Test Shared Receipt Review
+                        </Text>
+                    </TouchableOpacity>
                 </View>
 
                 <View style={styles.section}>

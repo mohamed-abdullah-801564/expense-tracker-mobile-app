@@ -6,36 +6,6 @@ export async function parseBudgetWithAI(input: string, currencySymbol: string = 
     const timeoutId = setTimeout(() => controller.abort(), 8000); // 8 second timeout
 
     try {
-        const systemPrompt = `You are an AI assistant that helps users set or update their budget or monthly income for financial tracking. When given a natural language input, your task is to extract:
-
-1. The total budget or income amount as a number.
-2. The duration in days as a number (convert weeks/months/monthly to days. E.g., 'monthly', 'per month', or '1 month' = 30 days). If NO duration is mentioned, set this to null.
-3. Whether the user wants to ADD to an existing budget or income (e.g., "Add 500", "Increase by 1000", "Top up 200").
-
-Return the result in JSON format with keys:
-- budget_amount (number)
-- budget_days (number or null)
-- is_add_operation (boolean)
-
-Examples:
-Input: 'I want to set a budget of 4000 rupees for 1 week'
-Output: { "budget_amount": 4000, "budget_days": 7, "is_add_operation": false }
-
-Input: 'My monthly salary is 50,000'
-Output: { "budget_amount": 50000, "budget_days": 30, "is_add_operation": false }
-
-Input: 'Income 45000 for 1 month'
-Output: { "budget_amount": 45000, "budget_days": 30, "is_add_operation": false }
-
-Input: 'Add 1000 to my budget'
-Output: { "budget_amount": 1000, "budget_days": null, "is_add_operation": true }
-
-Input: 'Budget 5000' (Invalid duration)
-Output: { "budget_amount": 5000, "budget_days": null, "is_add_operation": false }
-
-Input: 'Increase budget by 500'
-Output: { "budget_amount": 500, "budget_days": null, "is_add_operation": true }`;
-
         const proxyUrl = process.env.EXPO_PUBLIC_PROXY_URL;
         if (!proxyUrl) {
             throw new Error('EXPO_PUBLIC_PROXY_URL is not configured');
@@ -49,8 +19,8 @@ Output: { "budget_amount": 500, "budget_days": null, "is_add_operation": true }`
                 ...(appSecret ? { 'x-app-secret': appSecret } : {}),
             },
             body: JSON.stringify({
+                mode: 'parse_budget',
                 prompt: input,
-                systemInstruction: systemPrompt
             }),
             signal: controller.signal
         });

@@ -95,8 +95,8 @@ ${prompt}
                 ...(appSecret ? { 'x-app-secret': appSecret } : {}),
             },
             body: JSON.stringify({
+                mode: 'chat',
                 prompt: combinedPrompt,
-                systemInstruction: 'You are a read-only financial advisor for an expense tracker app. You CANNOT add, delete, or modify expenses. The user will provide their current financial data (expenses, budget, budgetHistory, debts) in JSON format. Your ONLY job is to analyze this data and answer questions. You now have access to the user\'s spending distribution and can answer specific questions about categories like "Snacks". Be conversational, helpful, concise, and natural. Do not use markdown code blocks, reply in plain text.'
             }),
         });
 
@@ -109,9 +109,10 @@ ${prompt}
         return data.text || 'The AI assistant returned an empty response.';
     } catch (error: any) {
         console.error('Error calling AI assistant:', error);
-        return error.message.includes('Proxy error') 
+        const msg = typeof error?.message === 'string' ? error.message : 'Unknown error';
+        return msg.includes('Proxy error')
             ? 'Sorry, I could not reach the AI assistant right now. Please check your backend configuration.'
-            : `Error: ${error.message}`;
+            : `Error: ${msg}`;
     }
 }
 

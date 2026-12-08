@@ -107,6 +107,8 @@ export function AddExpenseSheet({ visible, onClose }: AddExpenseSheetProps) {
     };
 
     const handleCameraScan = async () => {
+        if (isScanning) return;
+
         // 1. Check subscription / daily rate limiting guard
         if (!canUseFeature('ai_scan')) {
             openPaywall('ocr_limit');
@@ -155,6 +157,8 @@ export function AddExpenseSheet({ visible, onClose }: AddExpenseSheetProps) {
     };
 
     const handleGalleryScan = async () => {
+        if (isScanning) return;
+
         // 1. Check subscription / daily rate limiting guard
         if (!canUseFeature('ai_scan')) {
             openPaywall('ocr_limit');
@@ -392,7 +396,7 @@ export function AddExpenseSheet({ visible, onClose }: AddExpenseSheetProps) {
                         category: cat as any,
                         groupId: sharedGroupId,
                         date: expenseDate,
-                        items: parsed.items,
+                        items: [{ name, qty: subItem.qty || 1, total: price, category: cat as any }],
                         isRemittance,
                         remittanceCode: isRemittance ? homeCurrencyCode : undefined,
                         historicalPrimarySymbol: isRemittance ? historicalPrimarySymbol : undefined,
@@ -428,7 +432,13 @@ export function AddExpenseSheet({ visible, onClose }: AddExpenseSheetProps) {
                 if (splitData) {
                     try {
                         const totalFriendsShare = splitData.amountPerPerson * (splitData.splitCount - 1);
-                        userAmount = parsed.amount - totalFriendsShare;
+                        const computedUserAmount = parsed.amount - totalFriendsShare;
+                        if (!Number.isFinite(computedUserAmount) || computedUserAmount <= 0) {
+                            splitData = null;
+                            userAmount = parsed.amount;
+                        } else {
+                            userAmount = Math.round(computedUserAmount * 100) / 100;
+                        }
                     } catch (e) {
                         console.error('Calculation share failed:', e);
                         splitData = null; // Revert to normal expense if share calc fails

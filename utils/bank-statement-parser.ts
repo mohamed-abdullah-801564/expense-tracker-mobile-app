@@ -200,10 +200,11 @@ function parseCsvRows(csvText: string): string[][] {
 
 function cleanAmount(valStr: string): number {
     if (!valStr) return 0;
-    // Remove currency symbols, commas, spaces, DR, CR, minus signs
-    const cleaned = valStr.replace(/[^0-9.]/g, '');
-    const val = parseFloat(cleaned);
-    return isNaN(val) ? 0 : val;
+    // Strip thousands commas and extract the numeric token so prefixes like "Rs. 500" don't become ".500" (0.5)
+    const match = valStr.replace(/,/g, '').match(/\d+(?:\.\d+)?/);
+    if (!match) return 0;
+    const val = parseFloat(match[0]);
+    return Number.isFinite(val) ? val : 0;
 }
 
 export function parseBankStatementCsv(csvContent: string): ParsedBankTransaction[] {

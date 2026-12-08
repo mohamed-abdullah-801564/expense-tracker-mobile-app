@@ -44,8 +44,8 @@ function useCreateSplitExpenseContext() {
                 throw error;
             }
         },
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['split_expenses'] });
+        onSuccess: (saved) => {
+            queryClient.setQueryData(['split_expenses'], saved);
         },
     });
     const { mutate: saveSplitExpenses } = saveSplitExpensesMutation;
@@ -61,33 +61,51 @@ function useCreateSplitExpenseContext() {
             ...split,
             friendName: normalizeName(split.friendName)
         }));
-        const updated = [...normalizedSplits, ...splitExpenses];
-        setSplitExpenses(updated);
-        saveSplitExpenses(updated);
-    }, [splitExpenses, saveSplitExpenses]);
+        setSplitExpenses(prev => {
+            const updated = [...normalizedSplits, ...prev];
+            saveSplitExpenses(updated);
+            return updated;
+        });
+    }, [saveSplitExpenses]);
 
     const markAsPaid = useCallback((splitId: string) => {
-        const updated = splitExpenses.map(split =>
-            split.id === splitId ? { ...split, isPaid: true } : split
-        );
-        setSplitExpenses(updated);
-        saveSplitExpenses(updated);
-    }, [splitExpenses, saveSplitExpenses]);
+        setSplitExpenses(prev => {
+            const updated = prev.map(split =>
+                split.id === splitId ? { ...split, isPaid: true } : split
+            );
+            saveSplitExpenses(updated);
+            return updated;
+        });
+    }, [saveSplitExpenses]);
 
     const deleteSplitExpense = useCallback((splitId: string) => {
-        const updated = splitExpenses.filter(split => split.id !== splitId);
-        setSplitExpenses(updated);
-        saveSplitExpenses(updated);
-    }, [splitExpenses, saveSplitExpenses]);
+        setSplitExpenses(prev => {
+            const updated = prev.filter(split => split.id !== splitId);
+            saveSplitExpenses(updated);
+            return updated;
+        });
+    }, [saveSplitExpenses]);
+
+    const deleteSplitExpensesByExpenseId = useCallback((expenseId: string) => {
+        setSplitExpenses(prev => {
+            const updated = prev.filter(split => split.expenseId !== expenseId);
+            if (updated.length !== prev.length) {
+                saveSplitExpenses(updated);
+            }
+            return updated;
+        });
+    }, [saveSplitExpenses]);
 
     const updateFriendName = useCallback((oldName: string, newName: string) => {
         const normalizedNewName = normalizeName(newName);
-        const updated = splitExpenses.map(split =>
-            split.friendName === oldName ? { ...split, friendName: normalizedNewName } : split
-        );
-        setSplitExpenses(updated);
-        saveSplitExpenses(updated);
-    }, [splitExpenses, saveSplitExpenses]);
+        setSplitExpenses(prev => {
+            const updated = prev.map(split =>
+                split.friendName === oldName ? { ...split, friendName: normalizedNewName } : split
+            );
+            saveSplitExpenses(updated);
+            return updated;
+        });
+    }, [saveSplitExpenses]);
 
     const friendSummaries = useMemo((): FriendSummary[] => {
         const summaryMap: Record<string, FriendSummary> = {};
@@ -156,6 +174,7 @@ function useCreateSplitExpenseContext() {
         addSplitExpenses,
         markAsPaid,
         deleteSplitExpense,
+        deleteSplitExpensesByExpenseId,
         updateFriendName,
         isLoading: splitExpensesQuery.isLoading,
         isSaving: saveSplitExpensesMutation.isPending,

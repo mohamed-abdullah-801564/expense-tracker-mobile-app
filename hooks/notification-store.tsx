@@ -59,6 +59,11 @@ function useCreateNotificationContext() {
     const lastBudgetPercentageRef = useRef<number>(0);
     const lastDailyTotalRef = useRef<number>(0);
     const notifiedBillsTodayRef = useRef<Set<string>>(new Set());
+    const budgetNotifiedStateRef = useRef(budgetNotifiedState);
+
+    useEffect(() => {
+        budgetNotifiedStateRef.current = budgetNotifiedState;
+    }, [budgetNotifiedState]);
 
     useEffect(() => {
         AsyncStorage.getItem(BUDGET_NOTIFIED_KEY).then(stored => {
@@ -239,7 +244,7 @@ function useCreateNotificationContext() {
         }
 
         budgetNotificationTimeoutRef.current = setTimeout(() => {
-            let nextState = { ...budgetNotifiedState };
+            let nextState = { ...budgetNotifiedStateRef.current };
             let hasChanged = false;
 
             if (nextState.budgetKey !== currentBudgetKey) {
@@ -276,6 +281,7 @@ function useCreateNotificationContext() {
             }
 
             if (hasChanged) {
+                budgetNotifiedStateRef.current = nextState;
                 setBudgetNotifiedState(nextState);
                 AsyncStorage.setItem(BUDGET_NOTIFIED_KEY, JSON.stringify(nextState)).catch(console.error);
             }
@@ -288,7 +294,7 @@ function useCreateNotificationContext() {
                 clearTimeout(budgetNotificationTimeoutRef.current);
             }
         };
-    }, [budgetProgress, settings.budgetAlerts, budgetNotifiedState, scheduleNotification, colors.currencySymbol]);
+    }, [budgetProgress, settings.budgetAlerts, scheduleNotification, colors.currencySymbol]);
 
     useEffect(() => {
         if (!settings.dailyLimitAlerts || !budgetProgress) {

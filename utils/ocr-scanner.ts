@@ -23,8 +23,8 @@ export async function checkDailyScanLimit(): Promise<{ allowed: boolean; count: 
 
         return { allowed: true, count };
     } catch (e) {
-        console.error('Failed to check scan limit, defaulting to allowed', e);
-        return { allowed: true, count: 0 };
+        console.error('Failed to check scan limit, failing closed', e);
+        return { allowed: false, count: 3 };
     }
 }
 
@@ -61,45 +61,19 @@ export async function scanReceiptWithGemini(base64Image: string): Promise<OCRRes
         throw new Error('Proxy URL is not configured. Please define EXPO_PUBLIC_PROXY_URL.');
     }
 
-    const systemPrompt = `Analyze the receipt image and extract the list of individual items found on the receipt/bill.
-For each item found, extract:
-1. itemName: The name or description of the individual item.
-2. price: The price of the individual item (as a number).
-3. category: The best matching category for that item from this list: Food, Transport, Utilities, Remittance, Shopping, Others.
-
-STRICT RULE: If the uploaded image is clearly NOT a store receipt, grocery bill, invoice, or financial document (e.g., it is a person, a car, landscape, or a random meme/non-financial picture), you MUST instantly abort standard extraction and return this exact JSON error block:
-{ "error": "invalid_document" }
-
-Otherwise, you MUST respond with a valid JSON object ONLY containing an "items" array. Do not wrap in markdown blocks like \`\`\`json or \`\`\`. Do not write any other text. Return a raw, clean JSON string.
-Format:
-{
-  "items": [
-    {
-      "itemName": "Walmart - Milk",
-      "price": 4.50,
-      "category": "Food"
-    },
-    {
-      "itemName": "Walmart - Socks",
-      "price": 8.00,
-      "category": "Shopping"
-    }
-  ]
-}`;
-
-    const appSecret = process.env.EXPO_PUBLIC_APP_SECRET || '';
+    const appSecret = process.env.EXPO_PUBLIC_APP_SECRET;
     const response = await fetch(proxyUrl, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
             'Accept': 'application/json',
-            'x-app-secret': appSecret,
+            ...(appSecret ? { 'x-app-secret': appSecret } : {}),
         },
         body: JSON.stringify({
-            prompt: systemPrompt,
+            mode: 'ocr_receipt',
+            prompt: 'Analyze this receipt image and extract all items as JSON.',
             image: base64Image,
             mimeType: 'image/jpeg',
-            systemInstruction: systemPrompt
         })
     });
 
@@ -110,7 +84,9 @@ Format:
 
     const data = await response.json();
     const responseText = data.text || '';
-    console.log('Gemini OCR raw response:', responseText);
+    if (__DEV__) {
+        console.log('Gemini OCR raw response:', responseText);
+    }
 
     // Clean markdown code blocks if the model wrapped it anyway
     let cleaned = responseText.trim();
@@ -149,4 +125,77 @@ Format:
     }) : [];
 
     return { items };
+}
+
+export interface UpiReceiptOCRResult {
+    amount?: number;
+    merchant?: string;
+    category?: string;
+    isIncomingCredit?: boolean;
+    error?: string;
+}
+
+export async function scanUpiReceiptWithGemini(base64Image: string): Promise<UpiReceiptOCRResult> {
+    const proxyUrl = process.env.EXPO_PUBLIC_PROXY_URL;
+    if (!proxyUrl) {
+        throw new Error('Proxy URL is not configured. Please define EXPO_PUBLIC_PROXY_URL.');
+    }
+
+    const appSecret = process.env.EXPO_PUBLIC_APP_SECRET;
+    const response = await fetch(proxyUrl, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            ...(appSecret ? { 'x-app-secret': appSecret } : {}),
+        },
+        body: JSON.stringify({
+            mode: 'ocr_upi_receipt',
+            prompt: 'Extract amount, merchant, category, and isIncomingCredit from this UPI payment receipt as JSON.',
+            image: base64Image,
+            mimeType: 'image/jpeg',
+        })
+    });
+
+    if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || `Proxy error: ${response.status}`);
+    }
+
+    const data = await response.json();
+    const responseText = data.text || '';
+    if (__DEV__) {
+        console.log('Gemini UPI receipt raw response:', responseText);
+    }
+
+    let cleaned = responseText.trim();
+    if (cleaned.startsWith('```json')) {
+        cleaned = cleaned.replace(/^```json\s*/, '').replace(/\s*```$/, '');
+    } else if (cleaned.startsWith('```')) {
+        cleaned = cleaned.replace(/^```\s*/, '').replace(/\s*```$/, '');
+    }
+    cleaned = cleaned.trim();
+
+    let parsed: any;
+    try {
+        parsed = JSON.parse(cleaned);
+    } catch {
+        const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+        if (!jsonMatch) {
+            throw new Error('Could not parse shared receipt.');
+        }
+        parsed = JSON.parse(jsonMatch[0]);
+    }
+
+    if (parsed.error === 'invalid_document') {
+        return { error: 'invalid_document' };
+    }
+
+    const amount = typeof parsed.amount === 'number' ? parsed.amount : parseFloat(parsed.amount);
+    return {
+        amount: Number.isFinite(amount) && amount > 0 ? amount : undefined,
+        merchant: typeof parsed.merchant === 'string' && parsed.merchant.trim() ? parsed.merchant.trim() : undefined,
+        category: typeof parsed.category === 'string' ? parsed.category.trim() : undefined,
+        isIncomingCredit: Boolean(parsed.isIncomingCredit),
+    };
 }

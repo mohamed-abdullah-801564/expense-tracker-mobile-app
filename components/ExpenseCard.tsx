@@ -25,7 +25,7 @@ const getSymbolFromCode = (code: string) => {
 
 export function ExpenseCard({ expense }: ExpenseCardProps) {
     const { deleteExpense } = useExpenses();
-    const { splitExpenses, deleteSplitExpense } = useSplitExpenses();
+    const { deleteSplitExpensesByExpenseId } = useSplitExpenses();
     const { colors, currencyCode, homeCurrencyCode } = useTheme();
     const styles = createStyles(colors);
     
@@ -96,8 +96,7 @@ export function ExpenseCard({ expense }: ExpenseCardProps) {
                     style: 'destructive',
                     onPress: () => {
                         deleteExpense(expense.id);
-                        const linkedSplits = splitExpenses.filter(s => s.expenseId === expense.id);
-                        linkedSplits.forEach(s => deleteSplitExpense(s.id));
+                        deleteSplitExpensesByExpenseId(expense.id);
                     }
                 }
             ]

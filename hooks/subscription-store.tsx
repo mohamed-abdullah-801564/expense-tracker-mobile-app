@@ -18,13 +18,17 @@ export const REVENUECAT_API_KEY = process.env.EXPO_PUBLIC_REVENUECAT_API_KEY || 
 
 export type PaywallReason = 'auto_upi' | 'csv_limit' | 'ocr_limit' | 'settings' | 'general';
 
+function getLocalDateKey(): string {
+    return new Date().toLocaleDateString('en-CA');
+}
+
 const defaultSubscriptionState: SubscriptionState = {
     isPro: false,
     plan: 'none',
     trialActive: false,
     trialEndsAt: null,
     csvImportsUsed: 0,
-    aiScansDate: new Date().toISOString().split('T')[0],
+    aiScansDate: getLocalDateKey(),
     aiScansUsedToday: 0,
 };
 
@@ -59,6 +63,18 @@ function useCreateSubscriptionContext() {
                     AsyncStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify(next)).catch(console.error);
                     return next;
                 });
+            } else {
+                // Revoke Pro entitlement if RevenueCat reports it expired or refunded
+                setSubState(prev => {
+                    if (!prev.isPro && prev.plan === 'none') return prev;
+                    const next: SubscriptionState = {
+                        ...prev,
+                        isPro: false,
+                        plan: 'none',
+                    };
+                    AsyncStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify(next)).catch(console.error);
+                    return next;
+                });
             }
         } catch (e) {
             console.error('[RevenueCat] Failed to parse CustomerInfo:', e);
@@ -74,14 +90,16 @@ function useCreateSubscriptionContext() {
         const hasValidNativeKey = REVENUECAT_API_KEY && (REVENUECAT_API_KEY.startsWith('goog_') || REVENUECAT_API_KEY.startsWith('appl_'));
 
         if (isNativeAndroid && !hasValidNativeKey) {
-            console.log('[RevenueCat] Standalone Android APK detected with test key. Skipping native Purchases.configure to prevent app closure; running in local test mode.');
+            if (__DEV__) {
+                console.log('[RevenueCat] Development build detected with test key. Skipping native Purchases.configure; running in local test mode.');
+            }
             return;
         }
 
         try {
             const configured = await Purchases.isConfigured();
             if (!configured) {
-                Purchases.setLogLevel(LOG_LEVEL.DEBUG);
+                Purchases.setLogLevel(__DEV__ ? LOG_LEVEL.DEBUG : LOG_LEVEL.WARN);
                 Purchases.configure({ apiKey: REVENUECAT_API_KEY });
             }
 
@@ -97,14 +115,14 @@ function useCreateSubscriptionContext() {
                 setAvailablePackages(offerings.current.availablePackages);
             }
         } catch (error) {
-            console.warn('[RevenueCat] Setup skipped or unavailable in current runtime (e.g. Expo Go sandbox):', error);
+            console.warn('[RevenueCat] Setup skipped or unavailable in current runtime:', error);
         }
     };
 
     const loadSubscription = async () => {
         try {
             const raw = await AsyncStorage.getItem(SUBSCRIPTION_STORAGE_KEY);
-            const todayStr = new Date().toISOString().split('T')[0];
+            const todayStr = getLocalDateKey();
 
             if (raw) {
                 let parsed: SubscriptionState = JSON.parse(raw);
@@ -152,13 +170,16 @@ function useCreateSubscriptionContext() {
     const startTrial = useCallback(async () => {
         const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
         const endsAt = new Date(Date.now() + sevenDaysMs).toISOString();
-        const updated: SubscriptionState = {
-            ...subState,
-            trialActive: true,
-            trialEndsAt: endsAt,
-        };
-        await saveState(updated);
-    }, [subState]);
+        setSubState(prev => {
+            const updated: SubscriptionState = {
+                ...prev,
+                trialActive: true,
+                trialEndsAt: endsAt,
+            };
+            AsyncStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify(updated)).catch(console.error);
+            return updated;
+        });
+    }, []);
 
     const upgradeToPro = useCallback(async (plan: 'monthly' | 'yearly'): Promise<boolean> => {
         if (isRevenueCatSupported) {
@@ -180,18 +201,25 @@ function useCreateSubscriptionContext() {
                             setPaywallVisible(false);
                             return true;
                         }
+                        return false;
                     }
                 }
             } catch (err: any) {
                 if (err.userCancelled) {
-                    console.log('User cancelled RevenueCat purchase');
                     return false;
                 }
-                console.warn('[RevenueCat] purchase error, falling back to sandbox state:', err?.message || err);
+                console.warn('[RevenueCat] purchase error:', err?.message || err);
+                if (!__DEV__) {
+                    return false;
+                }
             }
         }
 
-        // Sandbox / local activation (for testing when products are in Test Store or offline)
+        // Local sandbox fallback is restricted strictly to __DEV__ builds
+        if (!__DEV__) {
+            return false;
+        }
+
         const updated: SubscriptionState = {
             ...subState,
             isPro: true,
@@ -204,13 +232,16 @@ function useCreateSubscriptionContext() {
     }, [availablePackages, subState]);
 
     const cancelPro = useCallback(async () => {
-        const updated: SubscriptionState = {
-            ...subState,
-            isPro: false,
-            plan: 'none',
-        };
-        await saveState(updated);
-    }, [subState]);
+        setSubState(prev => {
+            const updated: SubscriptionState = {
+                ...prev,
+                isPro: false,
+                plan: 'none',
+            };
+            AsyncStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify(updated)).catch(console.error);
+            return updated;
+        });
+    }, []);
 
     const restorePurchases = useCallback(async (): Promise<{ success: boolean; isPro: boolean; message: string }> => {
         if (isRevenueCatSupported) {
@@ -218,9 +249,9 @@ function useCreateSubscriptionContext() {
                 const isConf = await Purchases.isConfigured();
                 if (isConf) {
                     const customerInfo = await Purchases.restorePurchases();
+                    updateFromCustomerInfo(customerInfo);
                     const hasPro = typeof customerInfo?.entitlements?.active?.['pro'] !== 'undefined';
                     if (hasPro) {
-                        updateFromCustomerInfo(customerInfo);
                         return {
                             success: true,
                             isPro: true,
@@ -236,7 +267,22 @@ function useCreateSubscriptionContext() {
                 }
             } catch (err: any) {
                 console.warn('[RevenueCat] restore error:', err?.message || err);
+                if (!__DEV__) {
+                    return {
+                        success: false,
+                        isPro: false,
+                        message: 'Could not verify purchases with the store. Please try again.',
+                    };
+                }
             }
+        }
+
+        if (!__DEV__) {
+            return {
+                success: false,
+                isPro: false,
+                message: 'Store billing is unavailable. Please try again later.',
+            };
         }
 
         return {
@@ -260,7 +306,7 @@ function useCreateSubscriptionContext() {
         }
 
         if (feature === 'ai_scan') {
-            const todayStr = new Date().toISOString().split('T')[0];
+            const todayStr = getLocalDateKey();
             const scansUsed = subState.aiScansDate === todayStr ? subState.aiScansUsedToday : 0;
             return scansUsed < MAX_FREE_AI_SCANS_PER_DAY;
         }
@@ -269,25 +315,31 @@ function useCreateSubscriptionContext() {
     }, [subState]);
 
     const recordCsvImport = useCallback(async () => {
-        if (subState.isPro) return;
-        const updated: SubscriptionState = {
-            ...subState,
-            csvImportsUsed: subState.csvImportsUsed + 1,
-        };
-        await saveState(updated);
-    }, [subState]);
+        setSubState(prev => {
+            if (prev.isPro) return prev;
+            const updated: SubscriptionState = {
+                ...prev,
+                csvImportsUsed: prev.csvImportsUsed + 1,
+            };
+            AsyncStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify(updated)).catch(console.error);
+            return updated;
+        });
+    }, []);
 
     const recordAiScan = useCallback(async () => {
-        if (subState.isPro) return;
-        const todayStr = new Date().toISOString().split('T')[0];
-        const isSameDay = subState.aiScansDate === todayStr;
-        const updated: SubscriptionState = {
-            ...subState,
-            aiScansDate: todayStr,
-            aiScansUsedToday: isSameDay ? subState.aiScansUsedToday + 1 : 1,
-        };
-        await saveState(updated);
-    }, [subState]);
+        const todayStr = getLocalDateKey();
+        setSubState(prev => {
+            if (prev.isPro) return prev;
+            const isSameDay = prev.aiScansDate === todayStr;
+            const updated: SubscriptionState = {
+                ...prev,
+                aiScansDate: todayStr,
+                aiScansUsedToday: isSameDay ? prev.aiScansUsedToday + 1 : 1,
+            };
+            AsyncStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify(updated)).catch(console.error);
+            return updated;
+        });
+    }, []);
 
     const openPaywall = useCallback((reason: PaywallReason = 'general') => {
         setPaywallReason(reason);
