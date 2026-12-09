@@ -124,6 +124,7 @@ export function parseSharedReceiptText(rawText: string): ParsedSharedReceipt {
 
     // Strategy 3: Standalone numeric amount line (only pure number / currency symbol, never XX1949 or dates/times)
     if (amount === null) {
+        const standaloneMatches: { raw: string; val: number }[] = [];
         for (const line of lines) {
             if (isNonAmountLine(line)) continue;
             const m = line.match(/^[₹?\s]*([\d,]+(?:\.\d{1,2})?)$/);
@@ -131,10 +132,21 @@ export function parseSharedReceiptText(rawText: string): ParsedSharedReceipt {
                 const digitsOnly = m[1].replace(/[,.\s]/g, '');
                 const val = parseFloat(m[1].replace(/,/g, ''));
                 if (Number.isFinite(val) && val > 0 && val <= 1000000 && digitsOnly.length <= 7) {
-                    amount = val;
-                    break;
+                    standaloneMatches.push({ raw: m[1].replace(/,/g, ''), val });
                 }
             }
+        }
+        if (standaloneMatches.length > 0) {
+            // ML Kit sometimes misreads '₹' as leading '7' (e.g. '₹959' -> '7959').
+            // If another line on the same receipt shows the exact suffix (e.g. '959'), prefer that real amount.
+            const corrected = standaloneMatches.find((cand) =>
+                cand.raw.startsWith('7') &&
+                cand.raw.length >= 3 &&
+                standaloneMatches.some((other) => other !== cand && other.raw === cand.raw.slice(1))
+            );
+            amount = corrected
+                ? parseFloat(corrected.raw.slice(1))
+                : standaloneMatches[0].val;
         }
     }
 

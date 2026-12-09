@@ -160,6 +160,7 @@ export function UpiPaymentReviewModal() {
 
                 // Fallback or Free-limit reached: Offline ML Kit OCR
                 const combinedText = [payload.ocrText || '', payload.caption || ''].filter(Boolean).join('\n');
+                console.log('[UPI Share] Raw OCR text:', combinedText);
                 const offlineParsed = parseSharedReceiptText(combinedText);
                 setAmount(offlineParsed.amount !== null ? offlineParsed.amount.toString() : '');
                 setMerchant(offlineParsed.merchant);
