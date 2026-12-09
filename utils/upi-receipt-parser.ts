@@ -85,9 +85,20 @@ export function parseSharedReceiptText(rawText: string): ParsedSharedReceipt {
         /\b(money\s*received|received\s*from|credited\s*to|cashback\s*received)\b/i.test(lower) &&
         !/\b(paid\s*to|payment\s*successful|sent\s*to|debited)\b/i.test(lower);
 
-    // 1. Extract amount (prefer explicit currency symbol first)
+    // 1. Extract amount (prefer explicit currency symbol or payment keyword first)
     let amount: number | null = null;
-    const currencyMatches = Array.from(normalized.matchAll(/(?:₹|rs\.?|re\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)/gi));
+    const lines = normalized
+        .split(/\r?\n/)
+        .map(l => l.trim())
+        .filter(Boolean);
+
+    const isNonAmountLine = (line: string) =>
+        /\b(a\/c|acc|acct|account|utr|ref|txn|transaction\s*id|upi\s*id|ifsc|bal|balance|card|am|pm)\b/i.test(line) ||
+        /[xX*]{2,}\d+/.test(line) ||
+        /\d{1,2}:\d{2}/.test(line) ||
+        /\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}\b/.test(line);
+
+    const currencyMatches = Array.from(normalized.matchAll(/(?:₹|rs\.?|re\.?|inr)\s*[:\-]?\s*([\d,]+(?:\.\d{1,2})?)/gi));
     for (const m of currencyMatches) {
         const val = parseFloat(m[1].replace(/,/g, ''));
         if (Number.isFinite(val) && val > 0 && val <= 1000000) {
@@ -96,19 +107,30 @@ export function parseSharedReceiptText(rawText: string): ParsedSharedReceipt {
         }
     }
 
-    // Fallback: standalone numeric amount line (common in PhonePe/GPay screenshots if ₹ glyph was missed by offline OCR)
-    const lines = normalized
-        .split(/\r?\n/)
-        .map(l => l.trim())
-        .filter(Boolean);
-
+    // Strategy 2: Amount right after "Paid" / "Sent" / "Amount" (when ML Kit drops ₹ symbol)
     if (amount === null) {
         for (const line of lines) {
-            const m = line.match(/^[^\d]{0,3}([\d,]+(?:\.\d{1,2})?)$/);
+            if (isNonAmountLine(line)) continue;
+            const kwMatch = line.match(/\b(?:paid|sent|amount|debited(?:\s+by)?|total)\s*[:\-]?\s*([\d,]+(?:\.\d{1,2})?)\b/i);
+            if (kwMatch && kwMatch[1]) {
+                const val = parseFloat(kwMatch[1].replace(/,/g, ''));
+                if (Number.isFinite(val) && val > 0 && val <= 1000000 && kwMatch[1].replace(/[,.\s]/g, '').length <= 7) {
+                    amount = val;
+                    break;
+                }
+            }
+        }
+    }
+
+    // Strategy 3: Standalone numeric amount line (only pure number / currency symbol, never XX1949 or dates/times)
+    if (amount === null) {
+        for (const line of lines) {
+            if (isNonAmountLine(line)) continue;
+            const m = line.match(/^[₹?\s]*([\d,]+(?:\.\d{1,2})?)$/);
             if (m) {
+                const digitsOnly = m[1].replace(/[,.\s]/g, '');
                 const val = parseFloat(m[1].replace(/,/g, ''));
-                // Skip 10+ digit phone/UTR/ref numbers and years like 2026
-                if (Number.isFinite(val) && val > 0 && val <= 1000000 && m[1].replace(/[,.\s]/g, '').length <= 7) {
+                if (Number.isFinite(val) && val > 0 && val <= 1000000 && digitsOnly.length <= 7) {
                     amount = val;
                     break;
                 }

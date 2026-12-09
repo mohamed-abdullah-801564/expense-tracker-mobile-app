@@ -80,6 +80,7 @@ export function UpiPaymentReviewModal() {
     const [dropdownOpen, setDropdownOpen] = useState<boolean>(false);
     const [isScanningShare, setIsScanningShare] = useState<boolean>(false);
     const [scanModeBadge, setScanModeBadge] = useState<'ai' | 'offline' | 'offline_limit' | null>(null);
+    const [aiFallbackReason, setAiFallbackReason] = useState<string | null>(null);
 
     const dismissUpiNotifications = useCallback(() => {
         if (Platform.OS !== 'web') {
@@ -95,6 +96,7 @@ export function UpiPaymentReviewModal() {
         setManualCategoryOverride(false);
         setNote('');
         setScanModeBadge(null);
+        setAiFallbackReason(null);
 
         if (payload.type === 'text') {
             const parsed = parseSharedReceiptText(payload.text || '');
@@ -147,8 +149,12 @@ export function UpiPaymentReviewModal() {
                             Alert.alert('Incoming Money Detected', 'This looks like money received rather than an expense. You can dismiss or save if needed.');
                         }
                         return;
-                    } catch (aiErr) {
+                    } catch (aiErr: any) {
                         console.warn('Gemini shared receipt scan failed, falling back to Offline OCR:', aiErr);
+                        const msg = typeof aiErr?.message === 'string' ? aiErr.message : '';
+                        if (msg.includes('401') || msg.includes('Unauthorized') || msg.includes('503')) {
+                            setAiFallbackReason('AI auth unavailable');
+                        }
                     }
                 }
 
@@ -427,7 +433,9 @@ export function UpiPaymentReviewModal() {
                                         ? 'Extracted with Gemini AI'
                                         : scanModeBadge === 'offline_limit'
                                             ? 'Offline OCR (3 free AI scans used today)'
-                                            : 'Extracted with Offline OCR'}
+                                            : aiFallbackReason
+                                                ? `Offline OCR (${aiFallbackReason})`
+                                                : 'Extracted with Offline OCR'}
                                 </Text>
                             </View>
                             {scanModeBadge === 'offline_limit' && (

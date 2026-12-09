@@ -524,18 +524,6 @@ export default function SettingsScreen() {
     return (
         <SafeAreaView style={styles.container}>
             <ScrollView style={styles.content}>
-                <View style={styles.section}>
-                    <TouchableOpacity
-                        style={styles.howItWorksButton}
-                        onPress={() => setShowHowItWorks(true)}
-                    >
-                        <View style={styles.settingLeft}>
-                            <HelpCircle size={20} color={colors.primary} />
-                            <Text style={styles.howItWorksText}>How It Works - App Guide</Text>
-                        </View>
-                    </TouchableOpacity>
-                </View>
-
                 {/* Luxury VIP Pro Subscription Card */}
                 <View style={[styles.section, { padding: 0, overflow: 'hidden', backgroundColor: 'transparent' }]}>
                     {isPro ? (
@@ -657,6 +645,80 @@ export default function SettingsScreen() {
                             </View>
                         </TouchableOpacity>
                     )}
+                </View>
+
+                <View style={styles.section}>
+                    <View style={[styles.sectionHeader, { alignItems: 'center', marginBottom: 12 }]}>
+                        <Text style={[styles.sectionTitle, { marginBottom: 0, flex: 1, marginRight: 8 }]} numberOfLines={1}>
+                            Share Receipt (GPay / PhonePe)
+                        </Text>
+                        {isPro ? (
+                            <View style={[styles.proTrialBadge, { backgroundColor: '#10B98118' }]}>
+                                <Text style={[styles.proTrialBadgeText, { color: '#10B981' }]}>
+                                    PRO AI
+                                </Text>
+                            </View>
+                        ) : trialActive ? (
+                            <View style={[styles.proTrialBadge, { backgroundColor: colors.primary + '18' }]}>
+                                <Text style={[styles.proTrialBadgeText, { color: colors.primary }]}>
+                                    TRIAL: {trialDaysRemaining}D
+                                </Text>
+                            </View>
+                        ) : (
+                            <TouchableOpacity
+                                style={[styles.proTrialBadge, { backgroundColor: colors.primary + '18' }]}
+                                onPress={() => openPaywall('ocr_limit')}
+                                activeOpacity={0.7}
+                            >
+                                <Sparkles size={12} color={colors.primary} />
+                                <Text style={[styles.proTrialBadgeText, { color: colors.primary }]}>
+                                    3 AI/DAY + OFFLINE
+                                </Text>
+                            </TouchableOpacity>
+                        )}
+                    </View>
+
+                    <View style={[styles.settingItem, { borderBottomWidth: 0, paddingBottom: 10 }]}>
+                        <View style={[styles.settingLeft, { flex: 1 }]}>
+                            <Smartphone size={20} color={colors.text} />
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.settingLabel}>Track UPI via Share Sheet</Text>
+                                <Text style={{ fontSize: 13, color: colors.textSecondary, marginTop: 2, lineHeight: 18 }}>
+                                    After paying on PhonePe, Google Pay, or Paytm, tap "Share Receipt" and choose Expense Tracker. Uses Gemini AI (3 free/day, unlimited Pro) with automatic Offline OCR fallback.
+                                </Text>
+                            </View>
+                        </View>
+                    </View>
+
+                    <TouchableOpacity
+                        style={[styles.testTrackingButton, { borderColor: colors.border }]}
+                        onPress={() => {
+                            Alert.alert(
+                                'Test Shared Receipt Review',
+                                'Preview how shared receipts open with Category Dropdown & Note:',
+                                [
+                                    {
+                                        text: 'Village Super Market ₹450',
+                                        onPress: () => triggerUpiReview({ amount: 450, merchant: 'Village Super Market', category: 'Shopping' })
+                                    },
+                                    {
+                                        text: 'Tea Shop ₹80',
+                                        onPress: () => triggerUpiReview({ amount: 80, merchant: 'Tea Shop', category: 'Snacks' })
+                                    },
+                                    {
+                                        text: 'Ramesh ₹500',
+                                        onPress: () => triggerUpiReview({ amount: 500, merchant: 'Ramesh', category: 'Other' })
+                                    },
+                                    { text: 'Cancel', style: 'cancel' }
+                                ]
+                            );
+                        }}
+                    >
+                        <Zap size={16} color={colors.primary} />
+                        <Text style={[styles.testTrackingText, { color: colors.primary }]}>
+                            Test Shared Receipt Review
+                        </Text>
+                    </TouchableOpacity>
                 </View>
 
                 <View style={styles.section}>
@@ -803,80 +865,6 @@ export default function SettingsScreen() {
                             thumbColor={colors.surface}
                         />
                     </View>
-                </View>
-
-                <View style={styles.section}>
-                    <View style={[styles.sectionHeader, { alignItems: 'center', marginBottom: 12 }]}>
-                        <Text style={[styles.sectionTitle, { marginBottom: 0, flex: 1, marginRight: 8 }]} numberOfLines={1}>
-                            Share Receipt (GPay / PhonePe)
-                        </Text>
-                        {isPro ? (
-                            <View style={[styles.proTrialBadge, { backgroundColor: '#10B98118' }]}>
-                                <Text style={[styles.proTrialBadgeText, { color: '#10B981' }]}>
-                                    PRO AI
-                                </Text>
-                            </View>
-                        ) : trialActive ? (
-                            <View style={[styles.proTrialBadge, { backgroundColor: colors.primary + '18' }]}>
-                                <Text style={[styles.proTrialBadgeText, { color: colors.primary }]}>
-                                    TRIAL: {trialDaysRemaining}D
-                                </Text>
-                            </View>
-                        ) : (
-                            <TouchableOpacity
-                                style={[styles.proTrialBadge, { backgroundColor: colors.primary + '18' }]}
-                                onPress={() => openPaywall('ocr_limit')}
-                                activeOpacity={0.7}
-                            >
-                                <Sparkles size={12} color={colors.primary} />
-                                <Text style={[styles.proTrialBadgeText, { color: colors.primary }]}>
-                                    3 AI/DAY + OFFLINE
-                                </Text>
-                            </TouchableOpacity>
-                        )}
-                    </View>
-
-                    <View style={[styles.settingItem, { borderBottomWidth: 0, paddingBottom: 10 }]}>
-                        <View style={[styles.settingLeft, { flex: 1 }]}>
-                            <Smartphone size={20} color={colors.text} />
-                            <View style={{ flex: 1 }}>
-                                <Text style={styles.settingLabel}>Track UPI via Share Sheet</Text>
-                                <Text style={{ fontSize: 13, color: colors.textSecondary, marginTop: 2, lineHeight: 18 }}>
-                                    After paying on PhonePe, Google Pay, or Paytm, tap "Share Receipt" and choose Expense Tracker. Uses Gemini AI (3 free/day, unlimited Pro) with automatic Offline OCR fallback.
-                                </Text>
-                            </View>
-                        </View>
-                    </View>
-
-                    <TouchableOpacity
-                        style={[styles.testTrackingButton, { borderColor: colors.border }]}
-                        onPress={() => {
-                            Alert.alert(
-                                'Test Shared Receipt Review',
-                                'Preview how shared receipts open with Category Dropdown & Note:',
-                                [
-                                    {
-                                        text: 'Village Super Market ₹450',
-                                        onPress: () => triggerUpiReview({ amount: 450, merchant: 'Village Super Market', category: 'Shopping' })
-                                    },
-                                    {
-                                        text: 'Tea Shop ₹80',
-                                        onPress: () => triggerUpiReview({ amount: 80, merchant: 'Tea Shop', category: 'Snacks' })
-                                    },
-                                    {
-                                        text: 'Ramesh ₹500',
-                                        onPress: () => triggerUpiReview({ amount: 500, merchant: 'Ramesh', category: 'Other' })
-                                    },
-                                    { text: 'Cancel', style: 'cancel' }
-                                ]
-                            );
-                        }}
-                    >
-                        <Zap size={16} color={colors.primary} />
-                        <Text style={[styles.testTrackingText, { color: colors.primary }]}>
-                            Test Shared Receipt Review
-                        </Text>
-                    </TouchableOpacity>
                 </View>
 
                 <View style={styles.section}>
@@ -1040,7 +1028,7 @@ export default function SettingsScreen() {
 
                     <TouchableOpacity
                         style={styles.dataButton}
-                        onPress={() => Linking.openURL('https://mohamedabdullah.github.io/privacy-policy/').catch(() => Alert.alert('Privacy Policy', 'Your financial data is stored 100% locally on your device and is never uploaded or shared.'))}
+                        onPress={() => Linking.openURL('https://expense-tracker-mobile-app-nine.vercel.app/privacy-policy').catch(() => Alert.alert('Privacy Policy', 'Your financial data is stored 100% locally on your device and is never uploaded or shared.'))}
                     >
                         <View style={styles.settingLeft}>
                             <Shield size={20} color={colors.primary} />
@@ -1050,7 +1038,7 @@ export default function SettingsScreen() {
 
                     <TouchableOpacity
                         style={styles.dataButton}
-                        onPress={() => Linking.openURL('https://mohamedabdullah.github.io/terms/').catch(() => Alert.alert('Terms of Use', 'Subscriptions renew automatically unless canceled in Google Play Store settings.'))}
+                        onPress={() => Linking.openURL('https://expense-tracker-mobile-app-nine.vercel.app/terms').catch(() => Alert.alert('Terms of Use', 'Subscriptions renew automatically unless canceled in Google Play Store settings.'))}
                     >
                         <View style={styles.settingLeft}>
                             <FileText size={20} color={colors.primary} />

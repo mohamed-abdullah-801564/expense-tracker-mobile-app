@@ -433,14 +433,14 @@ export default function PaywallModal({ visible, onClose, reason = 'general' }: P
                         {/* Mandatory Google Play Subscription Disclosures */}
                         <View style={styles.legalLinksRow}>
                             <TouchableOpacity
-                                onPress={() => Linking.openURL('https://mohamedabdullah.github.io/privacy-policy/').catch(() => Alert.alert('Privacy Policy', 'Your financial data is stored 100% locally on your device and is never uploaded or shared.'))}
+                                onPress={() => Linking.openURL('https://expense-tracker-mobile-app-nine.vercel.app/privacy-policy').catch(() => Alert.alert('Privacy Policy', 'Your financial data is stored 100% locally on your device and is never uploaded or shared.'))}
                                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                             >
                                 <Text style={styles.legalLinkText}>Privacy Policy</Text>
                             </TouchableOpacity>
                             <Text style={styles.legalDivider}>•</Text>
                             <TouchableOpacity
-                                onPress={() => Linking.openURL('https://mohamedabdullah.github.io/terms/').catch(() => Alert.alert('Terms of Use', 'Subscriptions renew automatically unless canceled in Google Play Store settings.'))}
+                                onPress={() => Linking.openURL('https://expense-tracker-mobile-app-nine.vercel.app/terms').catch(() => Alert.alert('Terms of Use', 'Subscriptions renew automatically unless canceled in Google Play Store settings.'))}
                                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                             >
                                 <Text style={styles.legalLinkText}>Terms of Use</Text>

@@ -40,7 +40,27 @@ export function parseUserDateString(dateStr: string): string | null {
 
 export function safeParseDate(dateStr: string | undefined | null): Date | null {
     if (!dateStr) return null;
-    const normalizedStr = parseUserDateString(dateStr) || dateStr;
+    const normalizedStr = parseUserDateString(dateStr) || dateStr.trim();
+
+    // Parse YYYY-MM-DD in local timezone to avoid UTC midnight shift issues
+    const yyyymmdd = /^(\d{4})-(\d{1,2})-(\d{1,2})$/;
+    const match = normalizedStr.match(yyyymmdd);
+    if (match) {
+        const year = parseInt(match[1], 10);
+        const month = parseInt(match[2], 10);
+        const day = parseInt(match[3], 10);
+        const localDate = new Date(year, month - 1, day);
+        if (
+            !isNaN(localDate.getTime()) &&
+            localDate.getFullYear() === year &&
+            localDate.getMonth() === month - 1 &&
+            localDate.getDate() === day
+        ) {
+            return localDate;
+        }
+        return null;
+    }
+
     const date = new Date(normalizedStr);
     if (isNaN(date.getTime())) {
         return null;
